@@ -6,18 +6,59 @@ differentiate, batch or compile it.
 ```ocaml
 open Tracer
 
-let f x = Ops.(-(sin x * scalar 2.) + x)
+let f x = Ops.(x * sin x + scalar 1.)               (* f x = x sin x + 1 *)
+let show label v = Printf.printf "%-20s %s\n" label (Ops.to_string v)
 
 let () =
-  let x = Ops.scalar 3. in
-  print_endline (Ops.to_string (f x));                        (* 2.7177599838802657 *)
-  print_endline (Ops.to_string (Ad.deriv f x));               (* 2.979984993200891 *)
-  print_endline (Ops.to_string (Ad.deriv (Ad.deriv f) x));    (* 0.2822400161197344 *)
-  print_endline (Ops.to_string (Vmap.vmap (Ad.grad f) (Ops.array [| 0.; 3. |])));
-                                                     (* [-1.0 2.979984993200891] *)
-  print_endline (Ops.to_string (Compile.compile ~backend:Compile.jit f x))
-                                                     (* 2.7177599838802657 *)
+  let x = Ops.scalar 2. in
+  show "f x" (f x);                                  (* 2.8185948536513634 *)
+  show "deriv f x" (Ad.deriv f x);                   (* 0.0770037537313969 *)
+  show "deriv (deriv f) x" (Ad.deriv (Ad.deriv f) x);
+  show "vmap (deriv f)" (Vmap.vmap (Ad.deriv f) (Ops.array [| 0.; 1.; 2. |]));
+  show "jit f x" (Compile.compile ~backend:Compile.jit f x);
+  print_string (Ir.to_string (Ir.make f x))
 ```
+
+The last line prints the traced graph:
+
+```
+params: %0:f64[]
+%3:f64[] = const 1.0
+%1:f64[] = sin(%0)
+%2:f64[] = mul(%0, %1)
+%4:f64[] = add(%2, %3)
+outputs: %4
+```
+
+With the optional ppx, models are plain records and training is a function.
+This fits `y = 3x + 1` with a jitted gradient step:
+
+```ocaml
+open Tracer
+
+type layer = { w : value; b : value } [@@deriving tree]
+
+let%ops predict { w; b } x = matmul x w +. b
+let%ops loss p (x, y) = predict p x -. y |> square |> mean
+
+let step data p =
+  let g = Ad.grad_tree ~wrt:layer_tree (fun p -> loss p data) p in
+  Tree.map2 layer_tree [%ops fun p g -> p -. (0.1 *. g)] p g
+
+let () =
+  let x = Ops.linspace 0. 1. 8 |> Ops.reshape ~shape:[| 8; 1 |] in
+  let data = x, Ops.(scalar 3. * x + scalar 1.) in
+  let step =
+    Compile.compile_tree ~backend:Compile.jit ~input:layer_tree ~output:layer_tree
+      (step data)
+  in
+  let rec repeat n f x = if n = 0 then x else repeat (n - 1) f (f x) in
+  let p = repeat 500 step { w = Ops.zeros [| 1; 1 |]; b = Ops.zeros [| 1 |] } in
+  Printf.printf "w = %s, b = %s\n" (Ops.to_string p.w) (Ops.to_string p.b)
+  (* w = [[2.999610834258623]], b = [1.0002124655084264] *)
+```
+
+See `examples/training.ml` for an MLP fit to `sin x`.
 
 ## Features
 
