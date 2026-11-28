@@ -586,7 +586,7 @@ module Ops = struct
   let pp fmt v = Format.pp_print_string fmt (to_string v)
   let bind1 = Interp.bind1
   let unop p x = bind1 p [ x ]
-  let normalize_axis ~rank axis = if axis < 0 then axis + rank else axis
+  let normalize_axis = Shape.normalize_axis
   let broadcast ~shape ~axes x = unop (B.Broadcast { shape; axes }) x
   let reshape ~shape:target x = if shape x = target then x else unop (B.Reshape target) x
 
@@ -645,13 +645,11 @@ module Ops = struct
       |> broadcast ~shape:target ~axes:(Lists.range lead @ new_axes)
   ;;
 
-  let common_shape = function
-    | [] -> Some [||]
-    | s :: rest ->
-      List.fold_left
-        (fun acc s -> Option.bind acc (Shape.broadcast_shapes s))
-        (Some s)
-        rest
+  let common_shape shapes =
+    List.fold_left
+      (fun acc s -> Option.bind acc (Shape.broadcast_shapes s))
+      (Some [||])
+      shapes
   ;;
 
   let broadcast_operands p xs =
@@ -717,9 +715,10 @@ module Ops = struct
 
   let tanh x =
     let open Infix in
-    let e = exp (scalar (-2.) * abs x) in
+    let neg = is_negative x in
+    let e = exp (scalar (-2.) * select neg (-x) x) in
     let t = one_minus e / (scalar 1. + e) in
-    select (is_negative x) (-t) t
+    select neg (-t) t
   ;;
 
   let tan x = Infix.(sin x / cos x)
@@ -728,9 +727,10 @@ module Ops = struct
 
   let asinh x =
     let open Infix in
-    let a = abs x in
+    let neg = is_negative x in
+    let a = select neg (-x) x in
     let t = log (a + sqrt (square a + scalar 1.)) in
-    select (is_negative x) (-t) t
+    select neg (-t) t
   ;;
 
   let acosh x = Infix.(log (x + sqrt (square x - scalar 1.)))
@@ -744,11 +744,7 @@ module Ops = struct
       | Some axes -> Shape.normalize_axes ~rank:r axes
     in
     let y = unop (p_of axes) x in
-    if keepdims
-    then (
-      let kept = shape x |> Array.mapi (fun d n -> if List.mem d axes then 1 else n) in
-      reshape ~shape:kept y)
-    else y
+    if keepdims then reshape ~shape:(Shape.insert_ones ~axes (shape y)) y else y
   ;;
 
   let reduce_sum ?axes ?keepdims x = reduce (fun a -> B.Reduce_sum a) ?axes ?keepdims x

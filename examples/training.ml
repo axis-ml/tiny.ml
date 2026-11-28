@@ -25,8 +25,7 @@ let sgd_step data net =
 let init ~hidden =
   let rng = Random.State.make [| 42 |] in
   let random shape =
-    let n = Array.fold_left ( * ) 1 shape in
-    Array.init n (fun _ -> Random.State.float rng 2. -. 1.) |> Ops.array ~shape
+    Ndarray.init shape (fun _ -> Random.State.float rng 2. -. 1.) |> Ops.of_ndarray
   in
   { hidden = { w = random [| 1; hidden |]; b = random [| hidden |] }
   ; out = { w = random [| hidden; 1 |]; b = Ops.zeros [| 1 |] }

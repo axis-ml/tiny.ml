@@ -24,7 +24,7 @@ module Batching = struct
     if from = to_
     then x
     else (
-      let rest = Lists.range (Ops.rank x) |> List.filter (( <> ) from) in
+      let rest = Shape.kept_dims ~rank:(Ops.rank x) [ from ] in
       let before, after = Lists.split_at to_ rest in
       let perm = before @ [ from ] @ after |> Array.of_list in
       Ops.transpose ~perm x)
@@ -117,7 +117,7 @@ module Batching = struct
   ;;
 
   let batch_graph ~size (g : Ir.t) xs ds =
-    List.map aval xs |> U.traced (fun xs -> run_front ~size g xs ds)
+    U.avals xs |> U.traced (fun xs -> run_front ~size g xs ds)
   ;;
 
   let select_front mask a b =
@@ -245,7 +245,7 @@ module Batching = struct
     match p with
     | Staging.Compile.Call { name; graph } ->
       let g, dims =
-        List.map aval xs
+        U.avals xs
         |> U.traced_aux (fun xs ->
           let ys, dys, () = vmap_flat ~size (U.as_fn graph) xs ds in
           ys, dys)
@@ -258,9 +258,8 @@ module Batching = struct
   let cond_rule p ~size xs ds =
     match p, xs, ds with
     | C.Cond { then_; else_ }, pred :: rest, dpred :: drest ->
-      let nt = List.length then_.params in
-      let at, ae = Lists.split_at nt rest
-      and dt, de = Lists.split_at nt drest in
+      let at, ae = U.split_branches then_ rest
+      and dt, de = U.split_branches then_ drest in
       let outs =
         match dpred with
         | None ->
@@ -284,13 +283,9 @@ module Batching = struct
   let while_rule p ~size xs ds =
     match p with
     | C.While { cond; body } ->
-      let n = List.length body.outputs in
-      let nc = List.length cond.params - n
-      and nb = List.length body.params - n in
-      let ac, rest = Lists.split_at nc xs
-      and dac, drest = Lists.split_at nc ds in
-      let ab, carry = Lists.split_at nb rest
-      and dab, dcarry = Lists.split_at nb drest in
+      let nc, _, _ = U.while_layout cond body in
+      let ac, ab, carry = U.split_while cond body xs
+      and dac, dab, dcarry = U.split_while cond body ds in
       let carry = front_all ~size carry dcarry in
       let front = at_front carry in
       let still_running ac carry =
@@ -298,18 +293,17 @@ module Batching = struct
         | [ pred ] -> Ops.greater pred (Ops.scalar 0.)
         | _ -> failwith "vmap of while_loop: cond must return one value"
       in
-      let carry_avals = List.map aval carry in
+      let carry_avals = U.avals carry in
       let cond' =
-        List.map aval ac @ carry_avals
+        U.avals ac @ carry_avals
         |> U.traced (fun l ->
           let ac, carry = Lists.split_at nc l in
           [ still_running ac carry |> Ops.reduce_max ])
       in
       let body' =
-        List.map aval ac @ List.map aval ab @ carry_avals
+        U.avals ac @ U.avals ab @ carry_avals
         |> U.traced (fun l ->
-          let ac, l = Lists.split_at nc l in
-          let ab, carry = Lists.split_at nb l in
+          let ac, ab, carry = U.split_while cond body l in
           let running = still_running ac carry in
           let next = run_front ~size body (ab @ carry) (dab @ front) in
           List.map2 (select_front running) next carry)
@@ -348,7 +342,7 @@ end
 module Vmap = struct
   module Bt = Batching
 
-  let normalize_axis ~rank a = if a < 0 then a + rank else a
+  let normalize_axis = Shape.normalize_axis
 
   let batch_dims ?in_axes ~in_axis xs =
     match in_axes with

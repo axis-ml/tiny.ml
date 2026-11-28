@@ -139,6 +139,9 @@ module Shape : sig
   (** [p'] with [p'.(p.(i)) = i]; undoes a transpose. *)
   val inverse_perm : int array -> int array
 
+  (** A negative axis counted from the end. *)
+  val normalize_axis : rank:int -> int -> int
+
   (** Negative axes counted from the end, then sorted. *)
   val normalize_axes : rank:int -> int list -> int list
 

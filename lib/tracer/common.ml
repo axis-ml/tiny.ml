@@ -54,12 +54,16 @@ module Lists = struct
     | _, [] -> invalid_arg "Lists.split_at: list too short"
   ;;
 
-  let pick mask l =
-    List.combine mask l
-    |> List.filter_map (fun (keep, x) -> if keep then Some x else None)
+  let rec select ~fn want mask l =
+    match mask, l with
+    | [], [] -> []
+    | m :: mask, x :: l when m = want -> x :: select ~fn want mask l
+    | _ :: mask, _ :: l -> select ~fn want mask l
+    | _ -> invalid_arg fn
   ;;
 
-  let reject mask l = pick (List.map not mask) l
+  let pick mask l = select ~fn:"Lists.pick" true mask l
+  let reject mask l = select ~fn:"Lists.reject" false mask l
 
   let rec merge mask yes no =
     match mask, yes, no with
@@ -190,8 +194,10 @@ module Shape = struct
     |> Array.of_list
   ;;
 
+  let normalize_axis ~rank a = if a < 0 then a + rank else a
+
   let normalize_axes ~rank axes =
-    axes |> List.map (fun a -> if a < 0 then a + rank else a) |> List.sort compare
+    List.map (normalize_axis ~rank) axes |> List.sort compare
   ;;
 
   let broadcast_shapes a b =
@@ -407,8 +413,9 @@ module Ndarray = struct
         "Ndarray.reshape: cannot reshape %s to %s"
         (shape_to_string (shape a))
         (shape_to_string target);
-    let fa = flat a in
-    init target (Array1.get fa)
+    let out = create target in
+    Array1.blit (flat a) (flat out);
+    out
   ;;
 
   let expand_dims ~axes a =
@@ -514,10 +521,15 @@ module Ndarray = struct
 
   let allclose ?(rtol = 1e-5) ?(atol = 1e-8) a b =
     shape a = shape b
-    && Array.for_all2
-         (fun x y -> Float.abs (x -. y) <= atol +. (rtol *. Float.abs y))
-         (to_array a)
-         (to_array b)
+    &&
+    let fa = flat a
+    and fb = flat b in
+    let close i =
+      let x = Array1.unsafe_get fa i
+      and y = Array1.unsafe_get fb i in
+      Float.abs (x -. y) <= atol +. (rtol *. Float.abs y)
+    in
+    Seq.ints 0 |> Seq.take (size a) |> Seq.for_all close
   ;;
 
   let float_repr x =

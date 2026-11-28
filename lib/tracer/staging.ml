@@ -249,7 +249,7 @@ module Ir = struct
   let users g =
     let add_user e = function
       | None -> Some [ e ]
-      | Some es when List.memq e es -> Some es
+      | Some (e' :: _ as es) when e' == e -> Some es
       | Some es -> Some (e :: es)
     in
     let use uses (e : eqn) =
@@ -407,6 +407,20 @@ module Util = struct
     { Ir.params = []; captures = []; consts = []; eqns = []; outputs = []; num_vars = 0 }
   ;;
 
+  let split_branches (then_ : Ir.t) rest = split (List.length then_.params) rest
+
+  let while_layout (cond : Ir.t) (body : Ir.t) =
+    let n = List.length body.outputs in
+    List.length cond.params - n, List.length body.params - n, n
+  ;;
+
+  let split_while cond body l =
+    let nc, nb, _ = while_layout cond body in
+    let cond_captures, rest = split nc l in
+    let body_captures, carry = split nb rest in
+    cond_captures, body_captures, carry
+  ;;
+
   let run_arrays g arrays = List.map of_ndarray arrays |> Ir.run g |> List.map to_ndarray
   let as_fn g xs = Ir.run g xs, ()
 
@@ -446,6 +460,16 @@ module Util = struct
     let ops = merge (List.map is_linear ops) (List.filter is_linear ops) fixed in
     let lin, () = Autodiff.Partial_eval.trace (as_fn g) ops in
     Autodiff.Transpose.transpose lin cts
+  ;;
+
+  (* The transpose of [g] at [ops] as a graph over its fixed values and [cts],
+     with zero cotangents for [before] and [after]. *)
+  let transpose_graph ?(before = []) ?(after = []) g ops cts =
+    let fixed = fixed_values ops in
+    avals fixed @ avals cts
+    |> traced (fun l ->
+      let fs, cts = split (List.length fixed) l in
+      zeros before @ transposed g ops fs cts @ zeros after)
   ;;
 end
 
@@ -596,12 +620,7 @@ module Compile = struct
     | Call { name; graph = g } ->
       let fixed = fixed_values operands in
       let cts = instantiate cts in
-      let back =
-        avals fixed @ avals cts
-        |> traced (fun l ->
-          let fs, cts = split (List.length fixed) l in
-          transposed g operands fs cts)
-      in
+      let back = transpose_graph g operands cts in
       let linear_cts = call (wrap "transpose" name) back (fixed @ cts) |> nonzero in
       merge (List.map is_linear operands) linear_cts (zero_like fixed)
     | _ -> Error.type_error "transpose of %s: not a call" (Prim.name p)
@@ -635,13 +654,11 @@ module Compile = struct
           let g, aux = Ir.trace_aux f avals in
           on_trace g;
           let entry = Ir.closure_convert g, aux in
-          (match g.captures with
-           | [] -> Hashtbl.add cache avals entry
-           | _ :: _ -> ());
+          if g.captures = [] then Hashtbl.add cache avals entry;
           entry
         in
         fun xs ->
-          let avals = List.map aval xs in
+          let avals = avals xs in
           let (g, captured), aux =
             match Hashtbl.find_opt cache avals with
             | Some entry -> entry
@@ -710,7 +727,6 @@ module Control = struct
   ;;
 
   let closed f in_avals = Ir.trace f in_avals |> Ir.closure_convert
-  let split_branches (then_ : Ir.t) rest = split (List.length then_.params) rest
 
   let cond_abstract_eval p avals =
     match p, avals with
@@ -853,18 +869,11 @@ module Control = struct
     | Cond { then_; else_ }, Linear.Fixed pred :: rest ->
       let ot, oe = split_branches then_ rest in
       let cts = instantiate cts in
-      let back (g : Ir.t) ops ~before ~after =
-        let fixed = fixed_values ops in
-        avals fixed @ avals cts
-        |> traced (fun l ->
-          let fs, cts = split (List.length fixed) l in
-          zeros before @ transposed g ops fs cts @ zeros after)
-      in
       let outs =
         bind
           (Cond
-             { then_ = back then_ ot ~before:[] ~after:(linear_avals oe)
-             ; else_ = back else_ oe ~before:(linear_avals ot) ~after:[]
+             { then_ = transpose_graph then_ ot cts ~after:(linear_avals oe)
+             ; else_ = transpose_graph else_ oe cts ~before:(linear_avals ot)
              })
           ((pred :: (fixed_values ot @ cts)) @ fixed_values oe @ cts)
       in
@@ -880,18 +889,6 @@ module Control = struct
     ; body_captures : value list
     ; carry : value list
     }
-
-  let while_layout cond (body : Ir.t) =
-    let n = List.length body.outputs in
-    List.length cond.Ir.params - n, List.length body.params - n, n
-  ;;
-
-  let split_while cond body l =
-    let nc, nb, _ = while_layout cond body in
-    let cond_captures, rest = split nc l in
-    let body_captures, carry = split nb rest in
-    cond_captures, body_captures, carry
-  ;;
 
   let while_abstract_eval p avals =
     match p with

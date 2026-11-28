@@ -149,6 +149,10 @@ module Builtin : sig
 
   (** Every constructor above. *)
   val all : Prim.t list
+
+  (** Type of an elementwise prim: [n] operands of one type, which it
+      returns. Raises {!Error.Error} otherwise. *)
+  val n_ary : Prim.t -> int -> Aval.t list -> Aval.t
 end
 
 (** NumPy-like ops; they work on arrays and tracers alike. Binary ops

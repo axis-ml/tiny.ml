@@ -1,22 +1,12 @@
 open Common
 open Lang
 
-let same_type n p avals =
-  match avals with
-  | x :: rest when List.length avals = n ->
-    if List.exists (fun y -> not (Aval.equal x y)) rest
-    then
-      Error.type_error
-        "%s: operands must have the same type, got %s"
-        (Prim.name p)
-        (List.map Aval.to_string avals |> String.concat " and ");
-    [ x ]
-  | _ -> Prim.arity_error p ~expected:n avals
-;;
-
 let register p ~name ~n ~impl ~partials =
-  Prim.register p ~name ~abstract_eval:(same_type n) ~impl:(fun _ arrays ->
-    [ impl arrays ]);
+  Prim.register
+    p
+    ~name
+    ~abstract_eval:(fun p avals -> [ Builtin.n_ary p n avals ])
+    ~impl:(fun _ arrays -> [ impl arrays ]);
   Autodiff.Derivatives.register_elementwise p ~partials:(fun _ xs _ -> partials xs);
   Batching.Batching.register_rule p Batching.Batching.elementwise_rule
 ;;

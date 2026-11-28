@@ -409,8 +409,7 @@ module Derivatives = struct
   ;;
 
   let register_linear ?(fixed = []) p ~transpose =
-    let not_fixed n = Lists.range n |> List.filter (fun i -> not (List.mem i fixed)) in
-    register_groups p (fun n -> [ not_fixed n ]) transpose
+    register_groups p (fun n -> [ Shape.kept_dims ~rank:n fixed ]) transpose
   ;;
 
   let register_multilinear p ~transpose =
@@ -467,8 +466,10 @@ module Derivatives = struct
     (* [open Ops] brings [Ops.Infix] into scope: [t * y] is [mul t y]. *)
     binary B.Div (fun _ y z -> [ Some (fun t -> t / y); Some (fun t -> -(t * z / y)) ]);
     binary B.Max (fun x y _ ->
-      let wx () = (x > y) + (scalar 0.5 * equal x y) in
-      [ Some (fun t -> wx () * t); Some (fun t -> (scalar 1. - wx ()) * t) ]);
+      let wx = lazy ((x > y) + (scalar 0.5 * equal x y)) in
+      [ Some (fun t -> Lazy.force wx * t)
+      ; Some (fun t -> (scalar 1. - Lazy.force wx) * t)
+      ]);
     binary B.Greater (fun _ _ _ -> [ None; None ]);
     binary B.Less (fun _ _ _ -> [ None; None ]);
     unary B.Sin (fun x _ -> Some (fun t -> t * cos x));

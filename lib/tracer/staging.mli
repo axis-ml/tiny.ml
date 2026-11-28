@@ -117,6 +117,17 @@ module Util : sig
 
   (** For [Jvp.jvp_flat] and the like. *)
   val as_fn : Ir.t -> value list -> value list * unit
+
+  val avals : value list -> Aval.t list
+
+  (** [Cond] operands after the predicate: [then_] inputs, [else_] inputs. *)
+  val split_branches : Ir.t -> 'a list -> 'a list * 'a list
+
+  (** [While ~cond ~body]: counts of cond captures, body captures, carry. *)
+  val while_layout : Ir.t -> Ir.t -> int * int * int
+
+  (** [While] operands: cond captures, body captures, carry. *)
+  val split_while : Ir.t -> Ir.t -> 'a list -> 'a list * 'a list * 'a list
 end
 
 (** Runs a function through a backend. *)
