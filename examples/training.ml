@@ -32,7 +32,22 @@ let init ~hidden =
   }
 ;;
 
-let log_loss ~loss i net = print (Printf.sprintf "loss at step %d" i) (loss net)
+(* Few digits: libm differs across platforms by an ulp, and 2000 steps of
+   training amplify that into the 4th significant digit. *)
+let log_loss ~loss i net =
+  Printf.printf
+    "  %-30s %.2g\n"
+    (Printf.sprintf "loss at step %d" i)
+    (Ops.to_float (loss net))
+;;
+
+let print_approx label v =
+  Ops.to_array v
+  |> Array.map (Printf.sprintf "%.3f")
+  |> Array.to_list
+  |> String.concat " "
+  |> Printf.printf "  %-30s [%s]\n" label
+;;
 
 let train ~steps ~log_every ~step ~loss net0 =
   Seq.iterate step net0
@@ -68,8 +83,8 @@ let run () =
   title "the network against sin";
   let probe = Ops.array ~shape:[| 4; 1 |] [| -2.; -0.5; 1.; 2.5 |] in
   flat probe |> print "x";
-  predict net probe |> flat |> print "predict";
-  Ops.sin probe |> flat |> print "sin x"
+  predict net probe |> print_approx "predict";
+  Ops.sin probe |> print_approx "sin x"
 ;;
 
 let example =
