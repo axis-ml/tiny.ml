@@ -1,0 +1,35 @@
+; Bindings to the PJRT C API, XLA's plugin interface. The plugin (a shared
+; library exporting GetPjrtApi) is loaded at runtime, so this builds without
+; XLA. Knows nothing about the tracer; lib/backend builds on it.
+
+(library
+ (name pjrt)
+ (public_name tiny_ml.pjrt)
+ (foreign_stubs
+  (language c)
+  (names pjrt_stubs)
+  (flags :standard -O2 -Wall)
+  (extra_deps pjrt_c_api.h))
+ (c_library_flags -ldl))
+
+; pjrt_c_api.h is openxla/xla's header (Apache-2.0), downloaded at build time
+; rather than kept in the repo (needs curl and network on the first build).
+; Pinned to a commit whose PJRT_API_MINOR (114) matches the plugin; to bump it,
+; change the commit and the sha256 together.
+
+(rule
+ (target pjrt_c_api.h)
+ (action
+  (progn
+   (run
+    curl
+    -fsSL
+    --retry
+    3
+    -o
+    %{target}
+    https://raw.githubusercontent.com/openxla/xla/70fe66213b73c5953d92eb25d2606bd6004d47c3/xla/pjrt/c/pjrt_c_api.h)
+   (run
+    sh
+    -c
+    "echo 'a38827698466b7ac81b2402ad144d027a8566714d94d649fba74a37be464ece4  %{target}' | shasum -a 256 -c -s || { echo 'pjrt_c_api.h: sha256 mismatch' >&2; exit 1; }"))))
