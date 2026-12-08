@@ -1,0 +1,5 @@
+; Needs a PJRT plugin: set TINY_ML_PJRT_PLUGIN to its path. Skipped otherwise.
+
+(test
+ (name test_pjrt)
+ (libraries tiny_ml.pjrt))
