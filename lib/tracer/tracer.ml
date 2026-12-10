@@ -23,6 +23,8 @@ module Control = Staging.Control
 module Vmap = Batching.Vmap
 
 module Expert = struct
+  module Lists = Common.Lists
+  module Shape = Common.Shape
   module Prim = Lang.Prim
   module Builtin = Lang.Builtin
   module Interp = Lang.Interp
@@ -35,6 +37,7 @@ module Expert = struct
   module Derivatives = Autodiff.Derivatives
   module Batching = Batching.Batching
   module Define = Define
+  module Util = Staging.Util
 end
 
 module Private = struct

@@ -103,7 +103,7 @@ module Ir : sig
   end
 end
 
-(** For rules of graph-carrying primitives. Internal. *)
+(** For rules of graph-carrying primitives; also [Tracer.Expert.Util]. *)
 module Util : sig
   type value := Interp.value
 

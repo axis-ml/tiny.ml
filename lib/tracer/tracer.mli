@@ -48,6 +48,10 @@ module Vmap = Batching.Vmap
 
 (** For new primitives and transformations. *)
 module Expert : sig
+  (** List and shape helpers the library's own rules use. *)
+  module Lists = Common.Lists
+
+  module Shape = Common.Shape
   module Prim = Lang.Prim
   module Builtin = Lang.Builtin
   module Interp = Lang.Interp
@@ -62,6 +66,10 @@ module Expert : sig
 
   (** Elementwise primitives in one call. *)
   module Define = Define
+
+  (** For rules of graph-carrying primitives ([Call], [Cond], [While]), e.g.
+      a backend's lowering. *)
+  module Util = Staging.Util
 end
 
 module Private : sig
