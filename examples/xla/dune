@@ -1,0 +1,8 @@
+; The XLA backend end to end: dune exec tiny_ml_xla -- [PLUGIN]
+; PLUGIN (or $TINY_ML_PJRT_PLUGIN) is a PJRT plugin, e.g. libpjrt_cpu.so.
+; Without one it still prints the graphs and their StableHLO.
+
+(executable
+ (public_name tiny_ml_xla)
+ (name xla_demo)
+ (libraries tiny_ml.tracer tiny_ml.backend tiny_ml.pjrt unix))
