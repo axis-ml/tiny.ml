@@ -1,0 +1,71 @@
+-- x sin x + 1
+func.func public @main(%arg0: tensor<f64>) -> (tensor<f64>) {
+  %0 = stablehlo.constant dense<1.0> : tensor<f64>
+  %1 = stablehlo.sine %arg0 : tensor<f64>
+  %2 = stablehlo.multiply %arg0, %1 : tensor<f64>
+  %3 = stablehlo.add %2, %0 : tensor<f64>
+  return %3 : tensor<f64>
+}
+
+-- grad
+func.func public @main(%arg0: tensor<3xf64>) -> (tensor<3xf64>) {
+  %0 = stablehlo.constant dense<1.0> : tensor<f64>
+  %1 = stablehlo.exponential %arg0 : tensor<3xf64>
+  %2 = stablehlo.multiply %1, %arg0 : tensor<3xf64>
+  %3 = stablehlo.constant dense<0.0> : tensor<f64>
+  %4 = stablehlo.reduce(%2 init: %3) applies stablehlo.add across dimensions = [0] : (tensor<3xf64>, tensor<f64>) -> tensor<f64>
+  %5 = stablehlo.broadcast_in_dim %0, dims = [] : (tensor<f64>) -> tensor<3xf64>
+  %6 = stablehlo.multiply %1, %5 : tensor<3xf64>
+  %7 = stablehlo.multiply %5, %arg0 : tensor<3xf64>
+  %8 = stablehlo.multiply %7, %1 : tensor<3xf64>
+  %9 = stablehlo.add %6, %8 : tensor<3xf64>
+  return %9 : tensor<3xf64>
+}
+
+-- matmul, broadcast, relu, pow
+func.func public @main(%arg0: tensor<4x3xf64>) -> (tensor<4x2xf64>) {
+  %0 = stablehlo.constant dense<1.0> : tensor<3x2xf64>
+  %1 = stablehlo.constant dense<[1.0, -2.0]> : tensor<2xf64>
+  %2 = stablehlo.constant dense<0.0> : tensor<f64>
+  %3 = stablehlo.dot_general %arg0, %0, contracting_dims = [1] x [0] : (tensor<4x3xf64>, tensor<3x2xf64>) -> tensor<4x2xf64>
+  %4 = stablehlo.broadcast_in_dim %1, dims = [1] : (tensor<2xf64>) -> tensor<4x2xf64>
+  %5 = stablehlo.add %3, %4 : tensor<4x2xf64>
+  %6 = stablehlo.broadcast_in_dim %2, dims = [] : (tensor<f64>) -> tensor<4x2xf64>
+  %7 = stablehlo.maximum %5, %6 : tensor<4x2xf64>
+  %8 = stablehlo.multiply %7, %7 : tensor<4x2xf64>
+  return %8 : tensor<4x2xf64>
+}
+
+-- cond, while
+func.func public @main(%arg0: tensor<2xf64>) -> (tensor<2xf64>) {
+  %0 = stablehlo.constant dense<0.0> : tensor<f64>
+  %1 = stablehlo.reduce(%arg0 init: %0) applies stablehlo.add across dimensions = [0] : (tensor<2xf64>, tensor<f64>) -> tensor<f64>
+  %2 = stablehlo.constant dense<0.0> : tensor<f64>
+  %3 = stablehlo.compare GT, %1, %2, FLOAT : (tensor<f64>, tensor<f64>) -> tensor<i1>
+  %4 = "stablehlo.if"(%3) ({
+    %5 = stablehlo.sine %arg0 : tensor<2xf64>
+    "stablehlo.return"(%5) : (tensor<2xf64>) -> ()
+  }, {
+    %6 = stablehlo.cosine %arg0 : tensor<2xf64>
+    "stablehlo.return"(%6) : (tensor<2xf64>) -> ()
+  }) : (tensor<i1>) -> (tensor<2xf64>)
+  %7:2 = "stablehlo.while"(%4, %arg0) ({
+    ^bb0(%8: tensor<2xf64>, %9: tensor<2xf64>):
+    %10 = stablehlo.constant dense<100.0> : tensor<f64>
+    %11 = stablehlo.constant dense<0.0> : tensor<f64>
+    %12 = stablehlo.reduce(%9 init: %11) applies stablehlo.add across dimensions = [0] : (tensor<2xf64>, tensor<f64>) -> tensor<f64>
+    %13 = stablehlo.subtract %10, %12 : tensor<f64>
+    %14 = stablehlo.constant dense<0.0> : tensor<f64>
+    %15 = stablehlo.compare GT, %13, %14, FLOAT : (tensor<f64>, tensor<f64>) -> tensor<i1>
+    "stablehlo.return"(%15) : (tensor<i1>) -> ()
+  }, {
+    ^bb0(%16: tensor<2xf64>, %17: tensor<2xf64>):
+    %18 = stablehlo.constant dense<2.0> : tensor<f64>
+    %19 = stablehlo.broadcast_in_dim %18, dims = [] : (tensor<f64>) -> tensor<2xf64>
+    %20 = stablehlo.multiply %17, %19 : tensor<2xf64>
+    %21 = stablehlo.add %20, %16 : tensor<2xf64>
+    "stablehlo.return"(%16, %21) : (tensor<2xf64>, tensor<2xf64>) -> ()
+  }) : (tensor<2xf64>, tensor<2xf64>) -> (tensor<2xf64>, tensor<2xf64>)
+  return %7#1 : tensor<2xf64>
+}
+
