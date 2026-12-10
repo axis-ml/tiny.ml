@@ -1,0 +1,8 @@
+; Backends for Tracer.Compile. [Stablehlo] lowers an Ir graph to StableHLO
+; text; [Xla] compiles that with a PJRT plugin and runs it. The tracer itself
+; does not depend on this library.
+
+(library
+ (name backend)
+ (public_name tiny_ml.backend)
+ (libraries tiny_ml.tracer tiny_ml.pjrt))
