@@ -199,37 +199,34 @@ module Ir = struct
           (Aval.to_string p.aval))
   ;;
 
-  let read env (x : var) =
-    match Env.find_opt x.id env with
-    | Some v -> v
-    | None -> Printf.ksprintf invalid_arg "Ir.run: %%%d is used before it is defined" x.id
-  ;;
-
-  let run_eqn env (e : eqn) =
-    let outs = List.map (read env) e.inputs |> bind e.prim in
-    if List.length outs <> List.length e.outputs
-    then
-      Printf.ksprintf
-        invalid_arg
-        "Ir.run: %s gave %d outputs, the eqn has %d"
-        (Prim.name e.prim)
-        (List.length outs)
-        (List.length e.outputs);
-    Env.add_all (ids e.outputs) outs env
-  ;;
-
   let run g xs =
     check_run_inputs g xs;
-    let capture_vars, captured = List.split g.captures in
-    let const_vars, consts = List.split g.consts in
-    let env =
-      Env.empty
-      |> Env.add_all (ids g.params) xs
-      |> Env.add_all (ids capture_vars) captured
-      |> Env.add_all (ids const_vars) (List.map of_ndarray consts)
+    let env : value option array = Array.make g.num_vars None in
+    let write (x : var) v = env.(x.id) <- Some v in
+    let write_all vars vals = List.iter2 write vars vals in
+    let read (x : var) =
+      match if x.id >= 0 && x.id < Array.length env then env.(x.id) else None with
+      | Some v -> v
+      | None ->
+        Printf.ksprintf invalid_arg "Ir.run: %%%d is used before it is defined" x.id
     in
-    let env = List.fold_left run_eqn env g.eqns in
-    List.map (read env) g.outputs
+    write_all g.params xs;
+    List.iter (fun (x, v) -> write x v) g.captures;
+    List.iter (fun (x, a) -> write x (of_ndarray a)) g.consts;
+    let run_eqn (e : eqn) =
+      let outs = List.map read e.inputs |> bind e.prim in
+      if List.length outs <> List.length e.outputs
+      then
+        Printf.ksprintf
+          invalid_arg
+          "Ir.run: %s gave %d outputs, the eqn has %d"
+          (Prim.name e.prim)
+          (List.length outs)
+          (List.length e.outputs);
+      write_all e.outputs outs
+    in
+    List.iter run_eqn g.eqns;
+    List.map read g.outputs
   ;;
 
   let run1 g x =
@@ -239,24 +236,22 @@ module Ir = struct
   ;;
 
   let producers g =
-    let define defs (e : eqn) =
-      List.fold_left (fun defs x -> Env.add x.id e defs) defs e.outputs
-    in
-    let defs = List.fold_left define Env.empty g.eqns in
-    Array.init g.num_vars (fun id -> Env.find_opt id defs)
+    let defs = Array.make g.num_vars None in
+    List.iter
+      (fun (e : eqn) -> List.iter (fun (x : var) -> defs.(x.id) <- Some e) e.outputs)
+      g.eqns;
+    defs
   ;;
 
   let users g =
-    let add_user e = function
-      | None -> Some [ e ]
-      | Some (e' :: _ as es) when e' == e -> Some es
-      | Some es -> Some (e :: es)
+    let uses = Array.make g.num_vars [] in
+    let add_user e (x : var) =
+      match uses.(x.id) with
+      | e' :: _ when e' == e -> ()
+      | es -> uses.(x.id) <- e :: es
     in
-    let use uses (e : eqn) =
-      List.fold_left (fun uses x -> Env.update x.id (add_user e) uses) uses e.inputs
-    in
-    let uses = List.rev g.eqns |> List.fold_left use Env.empty in
-    Array.init g.num_vars (fun id -> Env.find_opt id uses |> Option.value ~default:[])
+    List.iter (fun (e : eqn) -> List.iter (add_user e) e.inputs) (List.rev g.eqns);
+    uses
   ;;
 
   let live_mask g =

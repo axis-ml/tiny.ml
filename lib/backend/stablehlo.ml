@@ -364,6 +364,31 @@ let dot : rule =
   | _ -> bad_operands p
 ;;
 
+let dot_general : rule =
+  fun ctx p ins outs ->
+  match p, ins, outs with
+  | B.Dot_general { contracting = cx, cy; batch = bx, by }, [ x; y ], [ out ] ->
+    let batch_attr =
+      match bx, by with
+      | [], [] -> ""
+      | _ -> Printf.sprintf "batching_dims = %s x %s, " (ints bx) (ints by)
+    in
+    [ shaped
+        ctx
+        out
+        "stablehlo.dot_general %s, %s, %scontracting_dims = %s x %s : (%s, %s) -> %s"
+        (name x)
+        (name y)
+        batch_attr
+        (ints cx)
+        (ints cy)
+        (tensor_type x)
+        (tensor_type y)
+        (aval_type out)
+    ]
+  | _ -> bad_operands p
+;;
+
 let reduce : rule =
   fun ctx p ins outs ->
   match p, ins, outs with
@@ -536,6 +561,7 @@ let () =
   ; B.Integer_pow 0, integer_pow
   ; B.Select, select
   ; B.Dot, dot
+  ; B.Dot_general { contracting = [], []; batch = [], [] }, dot_general
   ; B.Reduce_sum [], reduce
   ; B.Reduce_max [], reduce
   ; B.Broadcast { shape = [||]; axes = [] }, shape_op
@@ -552,7 +578,11 @@ let () =
 
 (* {1 Entry point} *)
 
-let of_ir (g : Ir.t) =
+let of_ir ?(optimize = true) (g : Ir.t) =
+  (match g.captures with
+   | [] -> ()
+   | _ -> raise (Error (Type_error "stablehlo: the graph captures tracers")));
+  let g = if optimize then Pass.optimize g else g in
   let params =
     List.mapi
       (fun i (v : Ir.var) -> { id = Arg i; shape = v.aval.shape; elt = F64 })

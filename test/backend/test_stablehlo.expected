@@ -9,31 +9,23 @@ func.func public @main(%arg0: tensor<f64>) -> (tensor<f64>) {
 
 -- grad
 func.func public @main(%arg0: tensor<3xf64>) -> (tensor<3xf64>) {
-  %0 = stablehlo.constant dense<1.0> : tensor<f64>
-  %1 = stablehlo.exponential %arg0 : tensor<3xf64>
-  %2 = stablehlo.multiply %1, %arg0 : tensor<3xf64>
-  %3 = stablehlo.constant dense<0.0> : tensor<f64>
-  %4 = stablehlo.reduce(%2 init: %3) applies stablehlo.add across dimensions = [0] : (tensor<3xf64>, tensor<f64>) -> tensor<f64>
-  %5 = stablehlo.broadcast_in_dim %0, dims = [] : (tensor<f64>) -> tensor<3xf64>
-  %6 = stablehlo.multiply %1, %5 : tensor<3xf64>
-  %7 = stablehlo.multiply %5, %arg0 : tensor<3xf64>
-  %8 = stablehlo.multiply %7, %1 : tensor<3xf64>
-  %9 = stablehlo.add %6, %8 : tensor<3xf64>
-  return %9 : tensor<3xf64>
+  %0 = stablehlo.exponential %arg0 : tensor<3xf64>
+  %1 = stablehlo.multiply %arg0, %0 : tensor<3xf64>
+  %2 = stablehlo.add %0, %1 : tensor<3xf64>
+  return %2 : tensor<3xf64>
 }
 
 -- matmul, broadcast, relu, pow
 func.func public @main(%arg0: tensor<4x3xf64>) -> (tensor<4x2xf64>) {
   %0 = stablehlo.constant dense<1.0> : tensor<3x2xf64>
   %1 = stablehlo.constant dense<[1.0, -2.0]> : tensor<2xf64>
-  %2 = stablehlo.constant dense<0.0> : tensor<f64>
+  %2 = stablehlo.constant dense<0.0> : tensor<4x2xf64>
   %3 = stablehlo.dot_general %arg0, %0, contracting_dims = [1] x [0] : (tensor<4x3xf64>, tensor<3x2xf64>) -> tensor<4x2xf64>
   %4 = stablehlo.broadcast_in_dim %1, dims = [1] : (tensor<2xf64>) -> tensor<4x2xf64>
   %5 = stablehlo.add %3, %4 : tensor<4x2xf64>
-  %6 = stablehlo.broadcast_in_dim %2, dims = [] : (tensor<f64>) -> tensor<4x2xf64>
-  %7 = stablehlo.maximum %5, %6 : tensor<4x2xf64>
-  %8 = stablehlo.multiply %7, %7 : tensor<4x2xf64>
-  return %8 : tensor<4x2xf64>
+  %6 = stablehlo.maximum %5, %2 : tensor<4x2xf64>
+  %7 = stablehlo.multiply %6, %6 : tensor<4x2xf64>
+  return %7 : tensor<4x2xf64>
 }
 
 -- cond, while
@@ -60,12 +52,18 @@ func.func public @main(%arg0: tensor<2xf64>) -> (tensor<2xf64>) {
     "stablehlo.return"(%15) : (tensor<i1>) -> ()
   }, {
     ^bb0(%16: tensor<2xf64>, %17: tensor<2xf64>):
-    %18 = stablehlo.constant dense<2.0> : tensor<f64>
-    %19 = stablehlo.broadcast_in_dim %18, dims = [] : (tensor<f64>) -> tensor<2xf64>
-    %20 = stablehlo.multiply %17, %19 : tensor<2xf64>
-    %21 = stablehlo.add %20, %16 : tensor<2xf64>
-    "stablehlo.return"(%16, %21) : (tensor<2xf64>, tensor<2xf64>) -> ()
+    %18 = stablehlo.constant dense<2.0> : tensor<2xf64>
+    %19 = stablehlo.multiply %17, %18 : tensor<2xf64>
+    %20 = stablehlo.add %19, %16 : tensor<2xf64>
+    "stablehlo.return"(%16, %20) : (tensor<2xf64>, tensor<2xf64>) -> ()
   }) : (tensor<2xf64>, tensor<2xf64>) -> (tensor<2xf64>, tensor<2xf64>)
   return %7#1 : tensor<2xf64>
+}
+
+-- vmap dot -> batched dot_general
+func.func public @main(%arg0: tensor<4x2x3xf64>) -> (tensor<4x2x2xf64>) {
+  %0 = stablehlo.transpose %arg0, dims = [0, 2, 1] : (tensor<4x2x3xf64>) -> tensor<4x3x2xf64>
+  %1 = stablehlo.dot_general %arg0, %0, batching_dims = [0] x [0], contracting_dims = [2] x [1] : (tensor<4x2x3xf64>, tensor<4x3x2xf64>) -> tensor<4x2x2xf64>
+  return %1 : tensor<4x2x2xf64>
 }
 

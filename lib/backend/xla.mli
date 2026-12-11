@@ -6,9 +6,11 @@
       ...
     ]}
 
-    Like [Compile.jit], it traces once per input structure and avals. A call
-    on concrete arrays runs the compiled executable on the device (compiled on
-    first use). Under another transformation ([grad], [vmap], an outer
+    Like [Compile.jit], it traces once per input structure and avals, optimizes
+    the graph with {!Tracer.Pass.optimize}, and compiles it on first use. Small
+    constants and uniform splats are inlined into StableHLO; larger non-uniform
+    constants are hoisted into implicit device parameters and uploaded once per
+    compiled executable. Under another transformation ([grad], [vmap], an outer
     [jit]), or when the function captures outer tracers, it binds a
     [Compile.Call] instead, exactly like [jit], so it composes the same way;
     those calls are interpreted, not compiled. *)

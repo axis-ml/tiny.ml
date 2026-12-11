@@ -13,6 +13,8 @@
   test_concrete
   test_ad
   test_vmap
+  test_pass
+  test_dot_general
   test_ppx
   test_examples)
  (libraries tiny_ml.tracer tiny_ml_examples)
@@ -41,6 +43,8 @@
     (run %{exe:test_concrete.exe})
     (run %{exe:test_ad.exe})
     (run %{exe:test_vmap.exe})
+    (run %{exe:test_pass.exe})
+    (run %{exe:test_dot_general.exe})
     (run %{exe:test_ppx.exe})))))
 
 (rule

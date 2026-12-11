@@ -18,9 +18,10 @@
 open Tracer
 
 (** A [func.func @main] taking the graph's params in order and returning its
-    outputs. Raises [Error (Missing_rule _)] for a primitive with no rule,
+    outputs. Runs {!Tracer.Pass.optimize} first unless [optimize] is [false].
+    Raises [Error (Missing_rule _)] for a primitive with no rule,
     [Error (Type_error _)] if the graph captures tracers. *)
-val of_ir : Ir.t -> string
+val of_ir : ?optimize:bool -> Ir.t -> string
 
 (** {1 Rules}
 

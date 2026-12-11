@@ -62,13 +62,15 @@ See `examples/training.ml` for an MLP fit to `sin x`.
 
 ## Features
 
-- **`Ops`**: float64 n-d arrays, NumPy broadcasting, reductions, shape ops, `dot`.
+- **`Ops`**: float64 n-d arrays, NumPy broadcasting, reductions, shape ops, `dot`, `dot_general`, batched `matmul`.
 - **`Ad`**: `jvp`, `deriv`, `jacfwd`, `vjp`, `grad`, `jacrev`, `hessian`.
   Reverse mode is linearize + transpose. Nests.
 - **`Vmap`**: `vmap` with per-leaf `in_axes` and `out_axis`.
 - **`Tree`**: pytrees; every transformation has a `_tree` form.
 - **`Ir`, `Compile`**: trace to a graph (`to_string`, `to_dot`); `jit`
-  caches it as one `Call` op.
+  caches it as one `Call` op ($O(1)$ array-backed replay).
+- **`Pass`, `Analysis`**: graph passes (`dce`, `cse`, IEEE-754-safe `simplify`, `optimize`, `Pass.jit`) and static cost/liveness metrics (`flops`, `bytes_moved`, `peak_memory`, `memory_lower_bound`).
+- **`Backend`, `Pjrt`**: lower optimized `Ir` to StableHLO text (`Backend.Stablehlo`) and compile/run on CPU/GPU via XLA's PJRT C API (`Backend.Xla`), with one-time device hoisting for large constants.
 - **`Control`**: `cond` and `while_loop` on data (`while_loop`: forward mode only).
 - **Errors**: `Tracer.Error`, or a `result` via `Tracer.catch`.
 - **`ppx_tracer`** (optional): `let%ops` and `[@@deriving tree]`.
@@ -77,8 +79,8 @@ See `examples/training.ml` for an MLP fit to `sin x`.
 
 All transformations compose: `jit`, `grad`, `jvp` and `vmap` nest freely.
 
-**Status:** early. Next: `Ir` passes (DCE, CSE) and real backends. Missing:
-`dot_general`, dtypes beyond float64, `scan`, `custom_jvp`/`custom_vjp`, PRNG.
+**Status:** early. Missing: dtypes beyond float64, `scan`,
+`custom_jvp`/`custom_vjp`, PRNG, device-resident arrays.
 
 ## Install
 
@@ -124,7 +126,11 @@ Code lives in `lib/tracer/`; read the `.mli` files in this order.
 | `lang.mli` | `Prim`, `Interp`, `Builtin`, `Ops`, `Tree` | primitives, `bind`, trace stack, `lax`/`jnp`, pytrees |
 | `autodiff.mli` | `Jvp`, `Partial_eval`, `Transpose`, `Vjp`, `Derivatives`, `Ad` | `ad.py`, `partial_eval.py`, `defjvp` |
 | `staging.mli` | `Ir`, `Compile`, `Control` | jaxpr, `pjit`, `lax.cond`/`while_loop` |
+| `pass.mli` | `Pass` | DCE, CSE, algebraic/shape simplification |
+| `analysis.mli` | `Analysis` | FLOPs, bytes moved, peak memory analysis |
 | `batching.mli` | `Batching`, `Vmap` | `batching.py`, `vmap` |
+| `../backend/stablehlo.mli` | `Backend.Stablehlo` | `mlir.py` (jaxpr → StableHLO) |
+| `../backend/xla.mli` | `Backend.Xla` | PJRT compilation, cache & constant hoisting |
 
 Then `examples/extending.ml` for a new primitive and interpreter.
 

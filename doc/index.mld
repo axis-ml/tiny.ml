@@ -17,18 +17,30 @@ differentiate, batch or compile it.
 {1 Libraries}
 
 {ul
-{- {!Tracer} ([tiny_ml.tracer]): the library. Start here.}
+{- {!Tracer} ([tiny_ml.tracer]): the core tracer, transformations, IR passes
+   and static analysis. Start here.}
+{- {!Backend} ([tiny_ml.backend]): {!Backend.Stablehlo} lowering and
+   {!Backend.Xla} device execution.}
+{- {!Pjrt} ([tiny_ml.pjrt]): C bindings to XLA's PJRT plugin interface.}
 {- {!Ppx_tracer} ([tiny_ml.ppx_tracer], optional): [let%ops], [[%ops ...]],
    [[@@deriving tree]] and [[%tree: ...]].}}
+
+{1 Guides}
+
+{ul
+{- {{!page-graphs}Graph Computation & Lowering}: how traced graphs are
+   represented, optimized ({!Tracer.Pass}), measured ({!Tracer.Analysis}), and
+   compiled through StableHLO/XLA.}}
 
 {1 Where to look}
 
 {ul
-{- {!Tracer.Ops}: n-d float64 arrays, broadcasting, reductions, shape ops.}
+{- {!Tracer.Ops}: n-d float64 arrays, broadcasting, reductions, shape ops, [dot_general].}
 {- {!Tracer.Ad}: [jvp], [deriv], [jacfwd], [vjp], [grad], [jacrev], [hessian].}
 {- {!Tracer.Vmap}: batching with [in_axes] / [out_axis].}
 {- {!Tracer.Tree}: pytrees; every transformation has a [_tree] form.}
 {- {!Tracer.Ir} and {!Tracer.Compile}: trace to a graph; [jit].}
+{- {!Tracer.Pass} and {!Tracer.Analysis}: graph passes ([dce], [cse], [simplify], [optimize]) and FLOPs/memory metrics.}
 {- {!Tracer.Control}: [cond] and [while_loop].}
 {- {!Tracer.Expert}: new primitives, interpreters and rules.}}
 

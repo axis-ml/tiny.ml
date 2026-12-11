@@ -19,5 +19,9 @@ let () =
          ~cond:(fun v -> Ops.(scalar 100. - reduce_sum v))
          ~body:(fun v -> Ops.((v * scalar 2.) + y))
          x)
-    (Ops.ones [| 2 |])
+    (Ops.ones [| 2 |]);
+  show
+    "vmap dot -> batched dot_general"
+    (Vmap.vmap (fun x -> Ops.dot x (Ops.transpose x)))
+    (Ops.zeros [| 4; 2; 3 |])
 ;;

@@ -37,6 +37,12 @@ module Ad = Autodiff.Ad
 (** Trace a function to a graph you can print or replay. *)
 module Ir = Staging.Ir
 
+(** Optimization passes on traced graphs: [dce], [cse], [simplify], [optimize]. *)
+module Pass = Pass
+
+(** Static FLOPs and peak-memory analysis of traced graphs. *)
+module Analysis = Analysis
+
 (** Run a function through a backend, e.g. [jit]. *)
 module Compile = Staging.Compile
 

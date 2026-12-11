@@ -124,7 +124,7 @@ module Graph = struct
 
   module Ids = Set.Make (Int)
 
-  let live ~inputs ~outputs ~roots nodes =
+  let live_set ~inputs ~outputs ~roots nodes =
     let step (live_ids, marks) n =
       let is_live = List.exists (fun i -> Ids.mem i live_ids) (outputs n) in
       let live_ids =
@@ -133,6 +133,33 @@ module Graph = struct
       live_ids, is_live :: marks
     in
     List.rev nodes |> List.fold_left step (Ids.of_list roots, []) |> snd
+  ;;
+
+  let live ~inputs ~outputs ~roots nodes =
+    let min_id = ref 0
+    and max_id = ref (-1) in
+    let scan =
+      List.iter (fun i ->
+        if i < !min_id then min_id := i;
+        if i > !max_id then max_id := i)
+    in
+    scan roots;
+    List.iter
+      (fun n ->
+         scan (inputs n);
+         scan (outputs n))
+      nodes;
+    if !min_id < 0
+    then live_set ~inputs ~outputs ~roots nodes
+    else (
+      let live_ids = Array.make (!max_id + 1) false in
+      List.iter (fun i -> live_ids.(i) <- true) roots;
+      let step marks n =
+        let is_live = List.exists (fun i -> live_ids.(i)) (outputs n) in
+        if is_live then List.iter (fun i -> live_ids.(i) <- true) (inputs n);
+        is_live :: marks
+      in
+      List.rev nodes |> List.fold_left step [])
   ;;
 end
 
@@ -379,6 +406,135 @@ module Ndarray = struct
         "Ndarray.dot: expected [m; k] and [k; n], got %s and %s"
         (shape_to_string sa)
         (shape_to_string sb)
+  ;;
+
+  let iter_offsets2 ~shape ~sa ~sb f =
+    let rank = Array.length shape in
+    if rank = 0
+    then f 0 0 0
+    else if rank = 1
+    then (
+      let n = shape.(0)
+      and sa0 = sa.(0)
+      and sb0 = sb.(0) in
+      for j = 0 to n - 1 do
+        f j (j * sa0) (j * sb0)
+      done)
+    else (
+      let total = numel shape in
+      if total > 0
+      then (
+        let last = shape.(rank - 1)
+        and lsa = sa.(rank - 1)
+        and lsb = sb.(rank - 1) in
+        let idx = Array.make rank 0 in
+        let rec carry k oa ob =
+          if k < 0
+          then oa, ob
+          else (
+            idx.(k) <- idx.(k) + 1;
+            if idx.(k) < shape.(k)
+            then oa + sa.(k), ob + sb.(k)
+            else (
+              idx.(k) <- 0;
+              carry
+                (k - 1)
+                (oa + sa.(k) - (shape.(k) * sa.(k)))
+                (ob + sb.(k) - (shape.(k) * sb.(k)))))
+        in
+        let rec runs i oa ob =
+          if i < total
+          then (
+            for j = 0 to last - 1 do
+              f (i + j) (oa + (j * lsa)) (ob + (j * lsb))
+            done;
+            let oa', ob' = carry (rank - 2) oa ob in
+            runs (i + last) oa' ob')
+        in
+        runs 0 0 0))
+  ;;
+
+  let dot_general ~contracting:(cx, cy) ~batch:(bx, by) a b =
+    let sa = shape a
+    and sb = shape b in
+    let ra = Array.length sa
+    and rb = Array.length sb in
+    if List.length bx <> List.length by
+    then
+      invalid
+        "Ndarray.dot_general: batch axis counts differ (%d vs %d)"
+        (List.length bx)
+        (List.length by);
+    if List.length cx <> List.length cy
+    then
+      invalid
+        "Ndarray.dot_general: contracting axis counts differ (%d vs %d)"
+        (List.length cx)
+        (List.length cy);
+    check_axes ~fn:"Ndarray.dot_general" ~rank:ra (bx @ cx);
+    check_axes ~fn:"Ndarray.dot_general" ~rank:rb (by @ cy);
+    let check_pairs kind lhs rhs =
+      List.iter2
+        (fun ax ay ->
+           if sa.(ax) <> sb.(ay)
+           then
+             invalid
+               "Ndarray.dot_general: %s dim %d of %s (%d) <> dim %d of %s (%d)"
+               kind
+               ax
+               (shape_to_string sa)
+               sa.(ax)
+               ay
+               (shape_to_string sb)
+               sb.(ay))
+        lhs
+        rhs
+    in
+    check_pairs "batch" bx by;
+    check_pairs "contracting" cx cy;
+    let fa_axes = Shape.kept_dims ~rank:ra (bx @ cx) in
+    let fb_axes = Shape.kept_dims ~rank:rb (by @ cy) in
+    let out_shape =
+      List.map (Array.get sa) bx
+      @ List.map (Array.get sa) fa_axes
+      @ List.map (Array.get sb) fb_axes
+      |> Array.of_list
+    in
+    let out = zeros out_shape in
+    let c_shape = List.map (Array.get sa) cx |> Array.of_list in
+    if numel out_shape > 0 && numel c_shape > 0
+    then (
+      let sta = Shape.strides sa
+      and stb = Shape.strides sb in
+      let out_a_strides =
+        List.map (Array.get sta) bx
+        @ List.map (Array.get sta) fa_axes
+        @ List.map (fun _ -> 0) fb_axes
+        |> Array.of_list
+      in
+      let out_b_strides =
+        List.map (Array.get stb) by
+        @ List.map (fun _ -> 0) fa_axes
+        @ List.map (Array.get stb) fb_axes
+        |> Array.of_list
+      in
+      let c_a_strides = List.map (Array.get sta) cx |> Array.of_list in
+      let c_b_strides = List.map (Array.get stb) cy |> Array.of_list in
+      let fo = flat out
+      and fa = flat a
+      and fb = flat b in
+      iter_offsets2
+        ~shape:out_shape
+        ~sa:out_a_strides
+        ~sb:out_b_strides
+        (fun oi oa0 ob0 ->
+           let acc = ref 0. in
+           iter_offsets2 ~shape:c_shape ~sa:c_a_strides ~sb:c_b_strides (fun _ ca cb ->
+             acc
+             := !acc
+                +. (Array1.unsafe_get fa (oa0 + ca) *. Array1.unsafe_get fb (ob0 + cb)));
+           Array1.unsafe_set fo oi !acc));
+    out
   ;;
 
   let reduce ~fn ~init:z ~op ~axes a =
