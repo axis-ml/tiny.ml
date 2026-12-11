@@ -149,6 +149,24 @@ static value wrap_buffer(const PJRT_Api *api, PJRT_Buffer *buf, mlsize_t bytes) 
   return v;
 }
 
+static mlsize_t buffer_bytes(const PJRT_Api *api, PJRT_Buffer *buf) {
+  ARGS(PJRT_Buffer_Dimensions_Args, da);
+  da.buffer = buf;
+  PJRT_Error *e = api->PJRT_Buffer_Dimensions(&da);
+  if (e != NULL) {
+    ARGS(PJRT_Error_Destroy_Args, ed);
+    ed.error = e;
+    api->PJRT_Error_Destroy(&ed);
+    return 0;
+  }
+  size_t bytes = sizeof(double);
+  for (size_t i = 0; i < da.num_dims; i++) {
+    if (da.dims[i] < 0) return 0;
+    bytes *= (size_t)da.dims[i];
+  }
+  return (mlsize_t)bytes;
+}
+
 /* ---------- client ---------- */
 
 value tiny_pjrt_load(value path) {
@@ -392,7 +410,7 @@ value tiny_pjrt_execute(value xv, value args) {
 
   outs = caml_alloc(nouts, 0);
   for (size_t i = 0; i < nouts; i++) {
-    b = wrap_buffer(api, out[i], 0);
+    b = wrap_buffer(api, out[i], buffer_bytes(api, out[i]));
     Store_field(outs, i, b);
   }
   free(out);

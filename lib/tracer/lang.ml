@@ -287,6 +287,10 @@ module Builtin = struct
     | Integer_pow of int
     | Select
     | Dot
+    | Dot_general of
+        { contracting : int list * int list
+        ; batch : int list * int list
+        }
     | Reduce_sum of int list
     | Reduce_max of int list
     | Broadcast of
@@ -344,6 +348,65 @@ module Builtin = struct
         "%s: expected [m; k] and [k; n], got %s"
         (Prim.name p)
         (avals_to_string avals)
+    | _ -> Prim.arity_error p ~expected:2 avals
+  ;;
+
+  let dot_general_type p ~contracting:(cx, cy) ~batch:(bx, by) avals =
+    match avals with
+    | [ x; y ] ->
+      if x.dtype <> y.dtype
+      then
+        Error.type_error
+          "%s: operands must have the same dtype, got %s"
+          (Prim.name p)
+          (avals_to_string avals);
+      if List.length bx <> List.length by
+      then
+        Error.type_error
+          "%s: batch axis counts differ (%d vs %d)"
+          (Prim.name p)
+          (List.length bx)
+          (List.length by);
+      if List.length cx <> List.length cy
+      then
+        Error.type_error
+          "%s: contracting axis counts differ (%d vs %d)"
+          (Prim.name p)
+          (List.length cx)
+          (List.length cy);
+      let rx = Array.length x.shape
+      and ry = Array.length y.shape in
+      check_axes p ~rank:rx (bx @ cx);
+      check_axes p ~rank:ry (by @ cy);
+      let check_pairs kind lhs rhs =
+        List.iter2
+          (fun ax ay ->
+             if x.shape.(ax) <> y.shape.(ay)
+             then
+               Error.type_error
+                 "%s: %s dim %d of %s (%d) does not match dim %d of %s (%d)"
+                 (Prim.name p)
+                 kind
+                 ax
+                 (Aval.to_string x)
+                 x.shape.(ax)
+                 ay
+                 (Aval.to_string y)
+                 y.shape.(ay))
+          lhs
+          rhs
+      in
+      check_pairs "batch" bx by;
+      check_pairs "contracting" cx cy;
+      let fx = Shape.kept_dims ~rank:rx (bx @ cx) in
+      let fy = Shape.kept_dims ~rank:ry (by @ cy) in
+      let out_shape =
+        List.map (Array.get x.shape) bx
+        @ List.map (Array.get x.shape) fx
+        @ List.map (Array.get y.shape) fy
+        |> Array.of_list
+      in
+      Aval.create ~dtype:x.dtype out_shape
     | _ -> Prim.arity_error p ~expected:2 avals
   ;;
 
@@ -438,6 +501,7 @@ module Builtin = struct
       | Neg | Sin | Cos | Exp | Log | Sqrt | Integer_pow _ -> unary p Fun.id avals
       | Select -> n_ary p 3 avals
       | Dot -> dot_type p avals
+      | Dot_general { contracting; batch } -> dot_general_type p ~contracting ~batch avals
       | Reduce_sum axes | Reduce_max axes -> unary p (reduce_type p axes) avals
       | Broadcast { shape; axes } -> unary p (broadcast_type p ~shape ~axes) avals
       | Transpose perm -> unary p (transpose_type p perm) avals
@@ -486,6 +550,8 @@ module Builtin = struct
          | [ c; x; y ] -> Ndarray.select c x y
          | _ -> wrong_count ())
       | Dot -> binary Ndarray.dot
+      | Dot_general { contracting; batch } ->
+        binary (Ndarray.dot_general ~contracting ~batch)
       | Reduce_sum axes -> unary (Ndarray.reduce_sum ~axes)
       | Reduce_max axes -> unary (Ndarray.reduce_max ~axes)
       | Broadcast { shape; axes } -> unary (Ndarray.broadcast ~shape ~axes)
@@ -515,6 +581,7 @@ module Builtin = struct
     ; Integer_pow 0, "integer_pow"
     ; Select, "select"
     ; Dot, "dot"
+    ; Dot_general { contracting = [], []; batch = [], [] }, "dot_general"
     ; Reduce_sum [], "reduce_sum"
     ; Reduce_max [], "reduce_max"
     ; Broadcast { shape = [||]; axes = [] }, "broadcast"
@@ -806,7 +873,76 @@ module Ops = struct
         (shape_str sy)
   ;;
 
-  let matmul = dot
+  let dot_general ~contracting:(cx, cy) ?(batch = [], []) x y =
+    let bx, by = batch in
+    let rx = rank x
+    and ry = rank y in
+    let cx = List.map (normalize_axis ~rank:rx) cx
+    and cy = List.map (normalize_axis ~rank:ry) cy
+    and bx = List.map (normalize_axis ~rank:rx) bx
+    and by = List.map (normalize_axis ~rank:ry) by in
+    bind1 (B.Dot_general { contracting = cx, cy; batch = bx, by }) [ x; y ]
+  ;;
+
+  let matmul x y =
+    let sx = shape x
+    and sy = shape y in
+    let rx = Array.length sx
+    and ry = Array.length sy in
+    if rx <= 2 && ry <= 2
+    then dot x y
+    else if rx = 0 || ry = 0
+    then Error.type_error "matmul: scalar operand %s and %s" (shape_str sx) (shape_str sy)
+    else if rx = 1
+    then (
+      if sx.(0) <> sy.(ry - 2)
+      then
+        Error.type_error
+          "matmul: shapes %s and %s are not aligned"
+          (shape_str sx)
+          (shape_str sy);
+      dot_general ~contracting:([ 0 ], [ ry - 2 ]) x y)
+    else if ry = 1
+    then (
+      if sx.(rx - 1) <> sy.(0)
+      then
+        Error.type_error
+          "matmul: shapes %s and %s are not aligned"
+          (shape_str sx)
+          (shape_str sy);
+      dot_general ~contracting:([ rx - 1 ], [ 0 ]) x y)
+    else (
+      let m = sx.(rx - 2)
+      and k = sx.(rx - 1)
+      and k' = sy.(ry - 2)
+      and n = sy.(ry - 1) in
+      if k <> k'
+      then
+        Error.type_error
+          "matmul: shapes %s and %s are not aligned"
+          (shape_str sx)
+          (shape_str sy);
+      let bx = Array.sub sx 0 (rx - 2)
+      and by = Array.sub sy 0 (ry - 2) in
+      match Shape.broadcast_shapes bx by with
+      | None ->
+        Error.type_error
+          "matmul: cannot broadcast batch shapes of %s and %s"
+          (shape_str sx)
+          (shape_str sy)
+      | Some bshape ->
+        let r = Array.length bshape + 2 in
+        let tx = Array.append bshape [| m; k |]
+        and ty = Array.append bshape [| k; n |] in
+        let x = if sx = tx then x else broadcast_to ~shape:tx x
+        and y = if sy = ty then y else broadcast_to ~shape:ty y in
+        let batch_axes = Lists.range (r - 2) in
+        dot_general
+          ~contracting:([ r - 1 ], [ r - 2 ])
+          ~batch:(batch_axes, batch_axes)
+          x
+          y)
+  ;;
 
   include Infix
 end

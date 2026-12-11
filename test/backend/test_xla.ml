@@ -57,6 +57,18 @@ let elementwise =
 let structural =
   Ops.
     [ ("matmul", fun x -> matmul x (transpose x))
+    ; ( "dot_general batched"
+      , fun x ->
+          let b = stack [ x; x + scalar 1. ] in
+          dot_general ~contracting:([ 2 ], [ 2 ]) ~batch:([ 0 ], [ 0 ]) b b
+          |> reduce_sum ~axes:[ 0 ] )
+    ; ( "large hoisted const"
+      , fun x ->
+          let big =
+            Ndarray.init [| 3; 32 |] (fun i -> float (Int.mul i 7 mod 13) -. 5.)
+            |> of_ndarray
+          in
+          matmul (matmul x big) (transpose big) )
     ; ("reduce_sum all", fun x -> reduce_sum x)
     ; ("reduce_sum axis 1", fun x -> reduce_sum ~axes:[ 1 ] x)
     ; ("reduce_max axis 0", fun x -> reduce_max ~axes:[ 0 ] x)

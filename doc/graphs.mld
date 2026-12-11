@@ -1,0 +1,129 @@
+{0 Graph Computation & Lowering}
+
+{!Tracer.Ir} stages a pure OCaml function over {!Tracer.value}s into a typed,
+first-order SSA graph (JAX's [jaxpr]). Once staged, a graph can be inspected,
+optimized with {!Tracer.Pass}, measured with {!Tracer.Analysis}, replayed under
+any transformation, or lowered to StableHLO and compiled for CPU/GPU through
+{!Backend.Stablehlo} and {!Backend.Xla}.
+
+{1 1. The Traced Graph ([Ir.t])}
+
+While tracing, only abstract types ({!Tracer.Aval.t}: shape and dtype) are
+known. Every primitive call records an equation whose inputs and outputs carry
+dense variable ids in [0 .. num_vars - 1]:
+
+- {b [params]}: formal parameters of the traced function.
+- {b [consts]}: free {!Tracer.Ndarray.t} values closed over by the function.
+- {b [captures]}: outer tracers from an enclosing transformation (turned into
+  leading [params] by {!Tracer.Ir.closure_convert}).
+- {b [eqns]}: primitive applications in topological order; control-flow and
+  staging primitives ({!Tracer.Compile.Call}, {!Tracer.Control.Cond},
+  {!Tracer.Control.While}) hold nested closed sub-graphs.
+
+Because variable ids are dense, {!Tracer.Ir.run}, {!Tracer.Ir.producers},
+{!Tracer.Ir.users} and liveness analysis index flat arrays in $O(1)$ time
+without per-operand tree allocations. {!Tracer.Ir.invariant} type-checks every
+equation (and nested sub-graph) against each primitive's [abstract_eval].
+
+{1 2. Optimization Passes ([Tracer.Pass])}
+
+Raw traced graphs—especially those produced by {!Tracer.Ad.grad} and
+{!Tracer.Vmap.vmap}—often contain unused forward primal computations,
+broadcasted [1.0] cotangent seeds, duplicate constants and chains of shape
+views. {!Tracer.Pass} cleans them up while preserving {!Tracer.Ir.invariant}
+and recursing into [Call], [Cond] and [While] sub-graphs:
+
+- {b {!Tracer.Pass.dce}} (Dead Code Elimination): backwards liveness pass that
+  drops unused equations, constants and captures while preserving positional
+  [params] and compacting variable ids to [0 .. num_vars - 1].
+- {b {!Tracer.Pass.cse}} (Common Subexpression Elimination): deduplicates
+  constants by exact IEEE-754 bit patterns ([Int64.bits_of_float], keeping
+  [+0.0], [-0.0] and [NaN] distinct and handling uniform splats of any size in
+  $O(1)$ space) and merges pure built-in equations up to commutativity of
+  [Add], [Mul] and [Max].
+- {b {!Tracer.Pass.simplify}} (Algebraic & Structural Simplification):
+  - {i IEEE-754-exact identities}: [x * 1.0 -> x] (including splats produced
+    through [Broadcast]/[Reshape]/[Transpose]), [x / 1.0 -> x],
+    [x + (-0.0) -> x], [x - 0.0 -> x], [integer_pow ~exponent:1 x -> x],
+    [-(-x) -> x]. Rules that alter [NaN] or signed zero (such as [x * 0 -> 0])
+    are intentionally excluded.
+  - {i Shape algebra}: drops identity [Reshape], [Transpose], [Broadcast],
+    [Slice] and empty-axis reductions; composes back-to-back [Reshape]s,
+    [Transpose] permutations, [Broadcast]s and same-axis [Slice]s.
+  - {i Bounded constant folding}: evaluates pure equations on constant inputs
+    when the output has at most 64 elements, without replicating non-uniform
+    arrays across [Broadcast] dimensions.
+- {b {!Tracer.Pass.optimize}}: runs [simplify |> cse |> dce] to a fixed point
+  (up to 4 rounds). {!Tracer.Pass.jit} is a {!Tracer.Compile.backend} like
+  {!Tracer.Compile.jit} that optimizes each traced graph before caching it.
+
+For example, tracing [Ad.grad (fun x -> Ops.(reduce_sum (exp x * x)))]:
+
+{[
+  let g = Ir.make (Ad.grad (fun x -> Ops.(reduce_sum (exp x * x)))) (Ops.arange 3) in
+  let opt = Pass.optimize g in
+  print_string (Ir.to_string opt)
+  (* params: %0:f64[3]
+     %1:f64[3] = exp(%0)
+     %2:f64[3] = mul(%0, %1)
+     %3:f64[3] = add(%1, %2)
+     outputs: %3 *)
+]}
+
+The dead forward [reduce_sum], the [1.0] seed constant, its [broadcast] and
+both multiplications by [1.0] are all eliminated.
+
+{1 3. Static Cost & Memory Analysis ([Tracer.Analysis])}
+
+{!Tracer.Analysis.analyze} computes deterministic metrics on any {!Tracer.Ir.t}
+before and after optimization:
+
+- [eqns]: total primitive equations (including nested regions).
+- [flops]: estimated floating-point operations (0 for view/movement ops,
+  $2 M N K$ for contractions).
+- [bytes_moved]: total bytes read and written if every equation runs unfused.
+- [peak_memory]: exact peak live bytes across the graph's execution order when
+  each non-output buffer is freed right after its last use.
+- [memory_lower_bound]: schedule-independent lower bound on peak bytes (at
+  least the outputs and the widest single equation footprint).
+
+{[
+  let raw = Ir.make step params in
+  let opt = Pass.optimize raw in
+  Printf.printf "before: %s\nafter:  %s\n"
+    (Analysis.to_string (Analysis.analyze raw))
+    (Analysis.to_string (Analysis.analyze opt))
+]}
+
+{1 4. General Contractions ([Ops.dot_general])}
+
+{!Tracer.Ops.dot_general} (backed by {!Tracer.Expert.Builtin.Dot_general})
+contracts arbitrary pairs of axes across arbitrary batch dimensions, matching
+[jax.lax.dot_general] and [stablehlo.dot_general]:
+
+- Output dimensions are ordered as [batch] dims, remaining [lhs] free dims,
+  then remaining [rhs] free dims.
+- Its bilinear transpose rule reconstructs cotangents for any axis ordering
+  via a single [Dot_general] followed by an inverse permutation.
+- Auto-batching ({!Tracer.Vmap.vmap}) pushes the batch axis directly into
+  [Dot_general]'s batch or free dimensions—including batched 2-D {!Tracer.Ops.dot}
+  and higher-rank {!Tracer.Ops.matmul}—avoiding intermediate 4-D broadcast
+  tensors.
+
+{1 5. StableHLO Lowering & XLA Execution ([Backend])}
+
+- {b {!Backend.Stablehlo.of_ir}} runs {!Tracer.Pass.optimize} by default
+  ([~optimize:true]), lowers built-in ops 1-to-1 to StableHLO text, inlines
+  [Compile.Call], and maps [Control.Cond] / [Control.While] to region ops
+  ([stablehlo.if] / [stablehlo.while]).
+- {b {!Backend.Xla.backend}} compiles closed graphs through {!Pjrt} and caches
+  executables by input avals:
+  - Small constants ([numel <= 64]) and uniform splats of any size are emitted
+    inline as compact [stablehlo.constant dense<...>] literals.
+  - {b Large constant hoisting}: non-uniform closed-over arrays larger than 64
+    elements are lifted out of the MLIR text into leading parameters of the
+    device function and uploaded to {!Pjrt.buffer}s {i once} at compile time,
+    keeping MLIR small and avoiding repeated host-to-device uploads.
+  - Under outer transformations ([grad], [vmap], outer [jit]), the XLA backend
+    stages a [Compile.Call] over the un-hoisted optimized graph so outer rules
+    continue to treat constants as constants.

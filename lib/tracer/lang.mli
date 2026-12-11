@@ -131,6 +131,10 @@ module Builtin : sig
     | Integer_pow of int
     | Select
     | Dot (** [[m; k]] by [[k; n]] *)
+    | Dot_general of
+        { contracting : int list * int list
+        ; batch : int list * int list
+        }
     | Reduce_sum of int list
     | Reduce_max of int list
     | Broadcast of
@@ -328,7 +332,18 @@ module Ops : sig
   (** Rank 1 or 2: vector dot, matrix-vector or matrix-matrix. *)
   val dot : value -> value -> value
 
-  (** Same as {!dot}. *)
+  (** General tensor contraction; negative axes count from the end,
+      [batch] defaults to [([], [])]. Output dims are [batch], free [lhs]
+      dims, then free [rhs] dims. *)
+  val dot_general
+    :  contracting:int list * int list
+    -> ?batch:int list * int list
+    -> value
+    -> value
+    -> value
+
+  (** Matrix product, including batched (rank >= 3) with NumPy broadcasting
+      on leading batch dims. *)
   val matmul : value -> value -> value
 
   (** Operators; [open Ops] or [Ops.(x * y + z)]. [**] is {!pow}. *)

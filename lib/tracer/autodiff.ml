@@ -550,6 +550,54 @@ module Derivatives = struct
     linear1 (B.Slice { axis = 0; start = 0; stop = 0 }) slice_transpose
   ;;
 
+  let dot_general_transpose p operands c =
+    match p, operands with
+    | B.Dot_general { contracting = cx, cy; batch = bx, by }, [ Linear x_aval; Fixed y ]
+      ->
+      let rx = Array.length x_aval.shape
+      and ry = Array.length (aval y).shape in
+      let fx = Shape.kept_dims ~rank:rx (bx @ cx)
+      and fy = Shape.kept_dims ~rank:ry (by @ cy) in
+      let nb = List.length bx
+      and nfx = List.length fx
+      and nfy = List.length fy in
+      let c_batch = Lists.range nb
+      and c_fy = List.init nfy (fun i -> Stdlib.(nb + nfx + i)) in
+      let raw =
+        bind1 (B.Dot_general { contracting = c_fy, fy; batch = c_batch, by }) [ c; y ]
+      in
+      let cy_sorted = Shape.kept_dims ~rank:ry (by @ fy) in
+      let cy_to_cx = List.combine cy cx in
+      let order =
+        bx @ fx @ List.map (fun ay -> List.assoc ay cy_to_cx) cy_sorted |> Array.of_list
+      in
+      let perm = Shape.inverse_perm order in
+      let dx = if perm = Array.init rx Fun.id then raw else transpose ~perm raw in
+      [ nz dx; Z.zero_like y ]
+    | B.Dot_general { contracting = cx, cy; batch = bx, by }, [ Fixed x; Linear y_aval ]
+      ->
+      let rx = Array.length (aval x).shape
+      and ry = Array.length y_aval.shape in
+      let fx = Shape.kept_dims ~rank:rx (bx @ cx)
+      and fy = Shape.kept_dims ~rank:ry (by @ cy) in
+      let nb = List.length bx
+      and nfx = List.length fx in
+      let c_batch = Lists.range nb
+      and c_fx = List.init nfx (fun i -> Stdlib.(nb + i)) in
+      let raw =
+        bind1 (B.Dot_general { contracting = fx, c_fx; batch = bx, c_batch }) [ x; c ]
+      in
+      let cx_sorted = Shape.kept_dims ~rank:rx (bx @ fx) in
+      let cx_to_cy = List.combine cx cy in
+      let order =
+        by @ List.map (fun ax -> List.assoc ax cx_to_cy) cx_sorted @ fy |> Array.of_list
+      in
+      let perm = Shape.inverse_perm order in
+      let dy = if perm = Array.init ry Fun.id then raw else transpose ~perm raw in
+      [ Z.zero_like x; nz dy ]
+    | _ -> bad p
+  ;;
+
   let multilinear_rules () =
     bilinear B.Mul ~left:mul ~right:mul;
     Transpose.register_rule B.Div (fun p operands cts ->
@@ -559,7 +607,10 @@ module Derivatives = struct
     bilinear
       B.Dot
       ~left:(fun c y -> dot c (transpose y))
-      ~right:(fun x c -> dot (transpose x) c)
+      ~right:(fun x c -> dot (transpose x) c);
+    register_multilinear
+      (B.Dot_general { contracting = [], []; batch = [], [] })
+      ~transpose:dot_general_transpose
   ;;
 
   let reduce_max_rule () =

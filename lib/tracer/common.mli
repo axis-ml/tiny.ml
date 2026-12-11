@@ -203,6 +203,16 @@ module Ndarray : sig
   (** Matrix product of [[m; k]] and [[k; n]]. *)
   val dot : t -> t -> t
 
+  (** General tensor contraction (StableHLO [dot_general]). Output axes are
+      [batch] dims, then remaining [lhs] dims in order, then remaining [rhs]
+      dims in order. *)
+  val dot_general
+    :  contracting:int list * int list
+    -> batch:int list * int list
+    -> t
+    -> t
+    -> t
+
   (** Sums away [axes]. *)
   val reduce_sum : axes:int list -> t -> t
 

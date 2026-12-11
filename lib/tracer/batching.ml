@@ -225,12 +225,8 @@ module Batching = struct
     let batched_both ~size x dx y dy =
       let x = to_front ~size x dx
       and y = to_front ~size y dy in
-      let sx = shape x
-      and sy = shape y in
-      let full = [| size; sx.(1); sx.(2); sy.(2) |] in
-      let x = broadcast ~shape:full ~axes:[ 3 ] x
-      and y = broadcast ~shape:full ~axes:[ 1 ] y in
-      x * y |> reduce_sum ~axes:[ 2 ] |> front_result
+      bind1 (B.Dot_general { contracting = [ 2 ], [ 1 ]; batch = [ 0 ], [ 0 ] }) [ x; y ]
+      |> front_result
     in
     register_rule
       B.Dot
@@ -239,6 +235,44 @@ module Batching = struct
          | Some d, None -> batched_left ~size x d y
          | None, Some d -> batched_right ~size x y d
          | _ -> batched_both ~size x dx y dy))
+  ;;
+
+  let dot_general_rule () =
+    register_rule
+      (B.Dot_general { contracting = [], []; batch = [], [] })
+      (binary (fun p ~size:_ x dx y dy ->
+         match p with
+         | B.Dot_general { contracting = cx, cy; batch = bx, by } ->
+           (match dx, dy with
+            | Some dx, Some dy ->
+              let x = move_axis ~from:dx ~to_:0 x
+              and y = move_axis ~from:dy ~to_:0 y in
+              bind1
+                (B.Dot_general
+                   { contracting = shift cx, shift cy
+                   ; batch = 0 :: shift bx, 0 :: shift by
+                   })
+                [ x; y ]
+              |> front_result
+            | Some dx, None ->
+              let x = move_axis ~from:dx ~to_:0 x in
+              let z =
+                bind1
+                  (B.Dot_general { contracting = shift cx, cy; batch = shift bx, by })
+                  [ x; y ]
+              in
+              [ z ], [ Some (List.length bx) ]
+            | None, Some dy ->
+              let y = move_axis ~from:dy ~to_:0 y in
+              let nfx = Ops.rank x - List.length bx - List.length cx in
+              let z =
+                bind1
+                  (B.Dot_general { contracting = cx, shift cy; batch = bx, shift by })
+                  [ x; y ]
+              in
+              [ z ], [ Some (List.length bx + nfx) ]
+            | None, None -> [ bind1 p [ x; y ] ], [ None ])
+         | _ -> Prim.arity_error p ~expected:2 [ x; y ]))
   ;;
 
   let call_rule p ~size xs ds =
@@ -333,6 +367,7 @@ module Batching = struct
     |> List.iter elementwise;
     shape_rules ();
     dot_rule ();
+    dot_general_rule ();
     register_rule (Staging.Compile.Call { name = ""; graph = U.empty }) call_rule;
     register_rule (C.Cond { then_ = U.empty; else_ = U.empty }) cond_rule;
     register_rule (C.While { cond = U.empty; body = U.empty }) while_rule
