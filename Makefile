@@ -1,5 +1,8 @@
 DUNE ?= opam exec -- dune
 EXAMPLES := basics training jit extending
+PJRT_COMMIT := 70fe66213b73c5953d92eb25d2606bd6004d47c3
+PJRT_SHA256 := a38827698466b7ac81b2402ad144d027a8566714d94d649fba74a37be464ece4
+PJRT_HEADER := third_party/xla/pjrt_c_api.h
 
 .DEFAULT_GOAL := help
 
@@ -21,9 +24,10 @@ help:
 	@echo "  doc-open   build the API docs and open them in a browser"
 	@echo "  doc-serve  build the API docs and serve them on localhost:8000"
 	@echo "  clean      remove _build"
+	@echo "  pjrt-header  re-download the PJRT C API header"
 
 .PHONY: deps
-deps:
+deps: $(PJRT_HEADER)
 	opam install . --deps-only --with-test --with-dev-setup
 
 .PHONY: build
@@ -85,3 +89,16 @@ doc-serve: doc
 .PHONY: clean
 clean:
 	$(DUNE) clean
+
+.PHONY: pjrt-header
+pjrt-header:
+	rm -f $(PJRT_HEADER)
+	$(MAKE) $(PJRT_HEADER)
+
+$(PJRT_HEADER):
+	mkdir -p $(dir $(PJRT_HEADER))
+	curl -fsSL --retry 3 -o $(PJRT_HEADER).tmp \
+	  https://raw.githubusercontent.com/openxla/xla/$(PJRT_COMMIT)/xla/pjrt/c/pjrt_c_api.h
+	echo '$(PJRT_SHA256)  $(PJRT_HEADER).tmp' | shasum -a 256 -c -s \
+	  || { rm -f $(PJRT_HEADER).tmp; echo 'pjrt_c_api.h: sha256 mismatch' >&2; exit 1; }
+	mv $(PJRT_HEADER).tmp $(PJRT_HEADER)

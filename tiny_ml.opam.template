@@ -1,0 +1,5 @@
+extra-source "third_party/xla/pjrt_c_api.h" {
+  src:
+    "https://raw.githubusercontent.com/openxla/xla/70fe66213b73c5953d92eb25d2606bd6004d47c3/xla/pjrt/c/pjrt_c_api.h"
+  checksum: "sha256=a38827698466b7ac81b2402ad144d027a8566714d94d649fba74a37be464ece4"
+}
