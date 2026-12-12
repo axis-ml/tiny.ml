@@ -2,4 +2,6 @@
 
 (test
  (name test_pjrt)
+ (deps
+  (env_var TINY_ML_PJRT_PLUGIN))
  (libraries tiny_ml.pjrt))

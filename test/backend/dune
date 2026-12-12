@@ -4,4 +4,6 @@
 
 (tests
  (names test_stablehlo test_xla)
+ (deps
+  (env_var TINY_ML_PJRT_PLUGIN))
  (libraries tiny_ml.tracer tiny_ml.backend tiny_ml.pjrt))

@@ -251,6 +251,19 @@ let () =
   (let y = Ndarray.slice ~axis:1 ~start:0 ~stop:50 big in
    Bigarray.Genarray.set y [| 0; 0; 0 |] (-1.);
    Check.bool "slice returns a fresh array" (get big [| 0; 0; 0 |] = 1.));
+  [ Float.infinity, Float.infinity, true
+  ; Float.neg_infinity, Float.neg_infinity, true
+  ; Float.infinity, Float.neg_infinity, false
+  ; 1., Float.infinity, false
+  ; Float.infinity, 1., false
+  ; Float.nan, Float.nan, false
+  ; 0., -0., true
+  ]
+  |> List.iter (fun (x, y, close) ->
+    let full = Ndarray.full [| 2 |] in
+    Check.bool
+      (Printf.sprintf "allclose %h %h" x y)
+      (Ndarray.allclose (full x) (full y) = close));
   [ 2., "2.0"
   ; 0.1, "0.1"
   ; -0.5, "-0.5"
