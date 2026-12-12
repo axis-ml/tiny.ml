@@ -31,6 +31,7 @@ typedef struct {
   const PJRT_Api *api;
   PJRT_Client *client;
   PJRT_Device *device;
+  int is_cpu;
 } client_t;
 
 typedef struct {
@@ -195,10 +196,16 @@ value tiny_pjrt_load(value path) {
   check(api, api->PJRT_Client_AddressableDevices(&ad));
   if (ad.num_addressable_devices == 0) raise_string("plugin has no devices");
 
+  ARGS(PJRT_Client_PlatformName_Args, pn);
+  pn.client = cc.client;
+  check(api, api->PJRT_Client_PlatformName(&pn));
+
   v = caml_alloc_custom(&client_ops, sizeof(client_t), 0, 1);
   Client_val(v)->api = api;
   Client_val(v)->client = cc.client;
   Client_val(v)->device = ad.addressable_devices[0];
+  Client_val(v)->is_cpu =
+      (pn.platform_name_size == 3 && memcmp(pn.platform_name, "cpu", 3) == 0);
   CAMLreturn(v);
 }
 
@@ -227,6 +234,14 @@ value tiny_pjrt_platform(value c) {
    num_partitions: 1 } }. Without it XLA aborts the process. */
 static const char compile_options[] = "\x1a\x04\x20\x01\x28\x01";
 
+/* Same, plus env_option_overrides { key: "xla_cpu_enable_fast_min_max"
+   value { bool_field: false } } so XLA:CPU lowers stablehlo.maximum with
+   IEEE-754 NaN propagation and +0.0 > -0.0, matching StableHLO and OCaml
+   Float.max (preserving commutativity for Pass.cse). */
+static const char cpu_compile_options[] =
+    "\x1a\x04\x20\x01\x28\x01"
+    "\x3a\x21\x0a\x1b" "xla_cpu_enable_fast_min_max" "\x12\x02\x10\x00";
+
 value tiny_pjrt_compile(value c, value mlir) {
   CAMLparam2(c, mlir);
   CAMLlocal1(v);
@@ -245,8 +260,9 @@ value tiny_pjrt_compile(value c, value mlir) {
   ARGS(PJRT_Client_Compile_Args, a);
   a.client = cl->client;
   a.program = &prog;
-  a.compile_options = compile_options;
-  a.compile_options_size = sizeof compile_options - 1;
+  a.compile_options = cl->is_cpu ? cpu_compile_options : compile_options;
+  a.compile_options_size =
+      (cl->is_cpu ? sizeof cpu_compile_options : sizeof compile_options) - 1;
   caml_enter_blocking_section();
   PJRT_Error *e = api->PJRT_Client_Compile(&a);
   caml_leave_blocking_section();

@@ -273,5 +273,55 @@ let () =
   |> List.iter (fun (x, s) ->
     Check.bool (Printf.sprintf "float_repr %s" s) (Ndarray.float_repr x = s));
   Check.bool "to_string" (Ndarray.to_string a23 = "[[1.0 2.0 3.0] [4.0 5.0 6.0]]");
+  let pos_zero_bits = Int64.bits_of_float 0. in
+  [ Float.nan, 1., None
+  ; 1., Float.nan, None
+  ; Float.nan, Float.nan, None
+  ; -0., 0., Some pos_zero_bits
+  ; 0., -0., Some pos_zero_bits
+  ]
+  |> List.iter (fun (x, y, expected_bits) ->
+    let got = Ndarray.maximum (Ndarray.scalar x) (Ndarray.scalar y) |> Ndarray.to_float in
+    let ok =
+      match expected_bits with
+      | None -> Float.is_nan got
+      | Some bits -> (not (Float.is_nan got)) && Int64.bits_of_float got = bits
+    in
+    Check.bool (Printf.sprintf "maximum %h %h" x y) ok;
+    let rgot =
+      Ndarray.reduce_max ~axes:[ 0 ] (nd [| 2 |] [| x; y |]) |> Ndarray.to_float
+    in
+    let rok =
+      match expected_bits with
+      | None -> Float.is_nan rgot
+      | Some bits -> (not (Float.is_nan rgot)) && Int64.bits_of_float rgot = bits
+    in
+    Check.bool (Printf.sprintf "reduce_max [%h; %h]" x y) rok);
+  let pos_zero_bits = Int64.bits_of_float 0. in
+  [ Float.nan, 1., None
+  ; 1., Float.nan, None
+  ; Float.nan, Float.nan, None
+  ; -0., 0., Some pos_zero_bits
+  ; 0., -0., Some pos_zero_bits
+  ]
+  |> List.iter (fun (x, y, expected_bits) ->
+    let got =
+      Ndarray.maximum (Ndarray.scalar x) (Ndarray.scalar y) |> Ndarray.to_float
+    in
+    let ok =
+      match expected_bits with
+      | None -> Float.is_nan got
+      | Some bits -> (not (Float.is_nan got)) && Int64.bits_of_float got = bits
+    in
+    Check.bool (Printf.sprintf "maximum %h %h" x y) ok;
+    let rgot =
+      Ndarray.reduce_max ~axes:[ 0 ] (nd [| 2 |] [| x; y |]) |> Ndarray.to_float
+    in
+    let rok =
+      match expected_bits with
+      | None -> Float.is_nan rgot
+      | Some bits -> (not (Float.is_nan rgot)) && Int64.bits_of_float rgot = bits
+    in
+    Check.bool (Printf.sprintf "reduce_max [%h; %h]" x y) rok);
   Check.finish ()
 ;;

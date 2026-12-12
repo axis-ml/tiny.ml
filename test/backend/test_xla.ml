@@ -12,6 +12,34 @@ let report name ok detail =
     Printf.printf "FAIL %s: %s\n" name detail)
 ;;
 
+let ieee_equal (got : Ndarray.t) (want : Ndarray.t) =
+  Ndarray.shape got = Ndarray.shape want
+  &&
+  let ga = Ndarray.to_array got
+  and wa = Ndarray.to_array want in
+  Array.for_all2
+    (fun g w ->
+       if Float.is_nan w
+       then Float.is_nan g
+       else (not (Float.is_nan g)) && Int64.bits_of_float g = Int64.bits_of_float w)
+    ga
+    wa
+;;
+
+let check_ieee xla name f x =
+  match Ops.to_ndarray (Compile.compile ~backend:xla f x) with
+  | got ->
+    let want = Ops.to_ndarray (f x) in
+    report
+      name
+      (ieee_equal got want)
+      (Printf.sprintf
+         "expected %s, got %s"
+         (Ops.to_string (Ops.of_ndarray want))
+         (Ops.to_string (Ops.of_ndarray got)))
+  | exception e -> report name false (Printexc.to_string e)
+;;
+
 let check xla name f x =
   match Ops.to_ndarray (Compile.compile ~backend:xla f x) with
   | got ->
@@ -81,6 +109,8 @@ let structural =
     ; ("slice", fun x -> slice ~axis:1 ~start:1 ~stop:3 x)
     ; ("stack", fun x -> stack [ x; x ])
     ; ("const array", fun x -> x * array ~shape:[| 1; 3 |] [| 1.; Float.infinity; -0. |])
+    ; ( "scientific float const"
+      , fun x -> x * array ~shape:[| 1; 3 |] [| 1e-8; -1e-8; 1e20 |] )
     ]
 ;;
 
@@ -158,7 +188,55 @@ let tests xla =
     (fun x ->
        Ad.grad (fun x -> Ops.reduce_sum (Compile.compile ~backend:xla Ops.sin x)) x)
     v;
-  training xla
+  training xla;
+  (* IEEE-754 maximum/minimum/relu/reduce_max with NaN and signed zero *)
+  let max_lhs = Ops.array [| Float.nan; 1.; -0.; 0. |] in
+  let max_rhs = Ops.array [| 1.; Float.nan; 0.; -0. |] in
+  check_ieee xla "ieee maximum nan and +-0" (fun x -> Ops.maximum x max_rhs) max_lhs;
+  check_ieee xla "ieee minimum nan and +-0" (fun x -> Ops.minimum x max_rhs) max_lhs;
+  check_ieee
+    xla
+    "ieee relu nan and +-0"
+    Ops.relu
+    (Ops.array [| Float.nan; -1.; -0.; 0.; 1. |]);
+  check_ieee
+    xla
+    "ieee reduce_max [nan; 1]"
+    (Ops.reduce_max ~axes:[ 0 ])
+    (Ops.array [| Float.nan; 1. |]);
+  check_ieee
+    xla
+    "ieee reduce_max [1; nan]"
+    (Ops.reduce_max ~axes:[ 0 ])
+    (Ops.array [| 1.; Float.nan |]);
+  check_ieee
+    xla
+    "ieee reduce_max [-0; +0]"
+    (Ops.reduce_max ~axes:[ 0 ])
+    (Ops.array [| -0.; 0. |]);
+  let max_pair =
+    Compile.compile_tree
+      ~backend:xla
+      ~input:Tree.(pair value value)
+      ~output:Tree.(pair value value)
+      (fun (a, b) -> Ops.(maximum a b, maximum b a))
+  in
+  [ Float.nan, 1.; 1., Float.nan; -0., 0.; 0., -0. ]
+  |> List.iter (fun (a, b) ->
+    let va = Ops.scalar a
+    and vb = Ops.scalar b in
+    let g1, g2 = max_pair (va, vb) in
+    let w1, w2 = Ops.(maximum va vb, maximum vb va) in
+    report
+      (Printf.sprintf "ieee cse maximum(%h, %h)" a b)
+      (ieee_equal (Ops.to_ndarray g1) (Ops.to_ndarray w1)
+       && ieee_equal (Ops.to_ndarray g2) (Ops.to_ndarray w2))
+      (Printf.sprintf
+         "got (%s, %s), want (%s, %s)"
+         (Ops.to_string g1)
+         (Ops.to_string g2)
+         (Ops.to_string w1)
+         (Ops.to_string w2)))
 ;;
 
 let () =

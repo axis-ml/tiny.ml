@@ -374,7 +374,7 @@ module Ndarray = struct
   let mask p x y = if p x y then 1. else 0.
   let greater = map2 (mask ( > ))
   let less = map2 (mask ( < ))
-  let maximum = map2 Float.max_num
+  let maximum = map2 Float.max
 
   let select p a b =
     if shape p <> shape a || shape a <> shape b
@@ -557,10 +557,7 @@ module Ndarray = struct
   ;;
 
   let reduce_sum = reduce ~fn:"Ndarray.reduce_sum" ~init:0. ~op:( +. )
-
-  let reduce_max =
-    reduce ~fn:"Ndarray.reduce_max" ~init:Float.neg_infinity ~op:Float.max_num
-  ;;
+  let reduce_max = reduce ~fn:"Ndarray.reduce_max" ~init:Float.neg_infinity ~op:Float.max
 
   let reshape ~shape:target a =
     if numel target <> size a
