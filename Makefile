@@ -30,6 +30,7 @@ help:
 	@echo "  list       list the examples"
 	@echo "  <name>     run one example: $(EXAMPLES)"
 	@echo "  xla        run the XLA demo"
+	@echo "  mnist      run the MNIST benchmark (pass MNIST_ARGS=...)"
 	@echo "  test       run the tests"
 	@echo "  promote    accept snapshot changes"
 	@echo "  lint       check formatting"
@@ -87,6 +88,10 @@ $(EXAMPLES):
 .PHONY: xla
 xla:
 	$(DUNE) exec tiny_ml_xla
+
+.PHONY: mnist
+mnist:
+	$(DUNE) exec tiny_ml_mnist -- $(MNIST_ARGS)
 
 .PHONY: test
 test:
