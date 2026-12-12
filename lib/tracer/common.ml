@@ -683,7 +683,7 @@ module Ndarray = struct
     let close i =
       let x = Array1.unsafe_get fa i
       and y = Array1.unsafe_get fb i in
-      Float.abs (x -. y) <= atol +. (rtol *. Float.abs y)
+      x = y || (Float.is_finite y && Float.abs (x -. y) <= atol +. (rtol *. Float.abs y))
     in
     Seq.ints 0 |> Seq.take (size a) |> Seq.for_all close
   ;;

@@ -106,6 +106,17 @@ With dune package management, add the pin to your `dune-project` instead:
  (package (name tiny_ml)))
 ```
 
+## Development
+
+```sh
+make setup    # opam dependencies, then the PJRT CPU plugin (about 70 MB)
+make test     # includes the XLA tests once the plugin is there
+make xla      # the XLA demo
+```
+
+`make` finds the plugin by itself. To run `dune` directly, export
+`TINY_ML_PJRT_PLUGIN` as `make pjrt` prints it.
+
 ## API docs
 
 Online: <https://axis-ml.github.io/tiny.ml/>. Locally:
