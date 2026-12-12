@@ -1,0 +1,9 @@
+; MNIST MLP training and benchmark example.
+; Run with: dune exec tiny_ml_mnist -- [OPTIONS]
+
+(executable
+ (public_name tiny_ml_mnist)
+ (name mnist)
+ (libraries tiny_ml.tracer tiny_ml.backend tiny_ml.pjrt unix)
+ (preprocess
+  (pps tiny_ml.ppx_tracer)))
