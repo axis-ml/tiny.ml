@@ -14,7 +14,7 @@
 
 (maintainers "Quoc Nguyen" "tu-hm")
 
-(license MIT)
+(license MIT Apache-2.0)
 
 (package
  (name tiny_ml)

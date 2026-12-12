@@ -34,6 +34,8 @@ jobs:
           path: _opam
           key: opam-${{ runner.os }}-${{ hashFiles('*.opam', '.github/workflows/ci.yml') }}
 
+      - run: make pjrt-header
+
       - run: opam install . --deps-only --with-test
 
       # Same switch as the build, so the format check shares its cache
@@ -47,3 +49,5 @@ jobs:
       - run: opam exec -- dune build
 
       - run: opam exec -- dune test
+
+      - run: opam install . --with-test

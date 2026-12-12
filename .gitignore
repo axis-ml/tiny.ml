@@ -9,3 +9,5 @@ __pycache__/
 *.pyc
 .venv/
 .uv/
+
+third_party/xla/pjrt_c_api.h

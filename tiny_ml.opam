@@ -5,7 +5,7 @@ description:
   "Write numeric code once in OCaml, then evaluate it or differentiate it with forward-mode autodiff."
 maintainer: ["Quoc Nguyen" "tu-hm"]
 authors: ["Quoc Nguyen" "tu-hm"]
-license: "MIT"
+license: ["MIT" "Apache-2.0"]
 homepage: "https://github.com/axis-ml/tiny.ml"
 bug-reports: "https://github.com/axis-ml/tiny.ml/issues"
 depends: [
@@ -32,3 +32,8 @@ build: [
 ]
 dev-repo: "git+https://github.com/axis-ml/tiny.ml.git"
 x-maintenance-intent: ["(latest)"]
+extra-source "third_party/xla/pjrt_c_api.h" {
+  src:
+    "https://raw.githubusercontent.com/openxla/xla/70fe66213b73c5953d92eb25d2606bd6004d47c3/xla/pjrt/c/pjrt_c_api.h"
+  checksum: "sha256=a38827698466b7ac81b2402ad144d027a8566714d94d649fba74a37be464ece4"
+}

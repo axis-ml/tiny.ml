@@ -32,6 +32,8 @@ jobs:
           path: _opam
           key: opam-docs-${{ runner.os }}-${{ hashFiles('*.opam', '.github/workflows/docs.yml') }}
 
+      - run: make pjrt-header
+
       - run: opam install . --deps-only --with-doc
 
       - run: opam exec -- dune build @doc

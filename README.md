@@ -80,22 +80,28 @@ All transformations compose: `jit`, `grad`, `jvp` and `vmap` nest freely.
 **Status:** early. Next: `Ir` passes (DCE, CSE) and real backends. Missing:
 `dot_general`, dtypes beyond float64, `scan`, `custom_jvp`/`custom_vjp`, PRNG.
 
-## Quick start
-
-OCaml 5.0+.
+## Install
 
 ```sh
-opam install . --deps-only --with-test --with-dev-setup
-dune build && dune test
-dune exec tiny_ml                 # all examples
-dune exec tiny_ml -- basics       # one: basics training jit control extending
+opam pin add tiny_ml git+https://github.com/axis-ml/tiny.ml.git#v0.1.0
+opam pin add tiny_ml git+https://github.com/axis-ml/tiny.ml.git#main   # latest
 ```
+
+Then in your `dune` file:
 
 ```
 (executable
  (name main)
  (libraries tiny_ml.tracer)
  (preprocess (pps tiny_ml.ppx_tracer)))   ; optional
+```
+
+With dune package management, add the pin to your `dune-project` instead:
+
+```
+(pin
+ (url "git+https://github.com/axis-ml/tiny.ml.git#v0.1.0")
+ (package (name tiny_ml)))
 ```
 
 ## API docs
@@ -125,3 +131,4 @@ Then `examples/extending.ml` for a new primitive and interpreter.
 ## License
 
 MIT. See [LICENSE](LICENSE).
+`third_party/xla/pjrt_c_api.h` (downloaded) is from [openxla/xla](https://github.com/openxla/xla), Apache-2.0.
