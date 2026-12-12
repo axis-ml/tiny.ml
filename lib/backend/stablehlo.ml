@@ -63,12 +63,22 @@ let tensor_type o = type_of ~elt:o.elt o.shape
 let aval_type (a : Aval.t) = type_of a.shape
 let name o = ssa o.id
 
+(* MLIR float literals require a decimal point before any exponent. *)
+let ensure_decimal s =
+  if String.contains s '.'
+  then s
+  else (
+    match String.index_opt s 'e' with
+    | Some i -> String.sub s 0 i ^ ".0" ^ String.sub s i (String.length s - i)
+    | None -> s ^ ".0")
+;;
+
 (* Exact: finite values round-trip through %.17g, the rest go as raw bits. *)
 let float_lit x =
   if Float.is_integer x && Float.abs x < 1e16
   then Printf.sprintf "%.1f" x
   else if Float.is_finite x
-  then Printf.sprintf "%.17g" x
+  then Printf.sprintf "%.17g" x |> ensure_decimal
   else Printf.sprintf "0x%016LX" (Int64.bits_of_float x)
 ;;
 

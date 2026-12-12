@@ -97,7 +97,30 @@ let () =
   Check.value
     "cse correctness"
     ~expected:(Ir.run1 g_comm (s 1.))
-    (Ir.run1 g_cse_comm (s 1.))
+    (Ir.run1 g_cse_comm (s 1.));
+  let g_max_pair =
+    Ir.make_tree
+      ~input:Tree.(pair value value)
+      ~output:Tree.(pair value value)
+      (fun (a, b) -> Ops.(maximum a b, maximum b a))
+      (s 0., s 0.)
+  in
+  let g_max_cse = Pass.cse g_max_pair in
+  Check.bool "cse merges commutative maximum" (List.length g_max_cse.eqns = 1);
+  let same_float a b =
+    let fa = Ops.to_float a
+    and fb = Ops.to_float b in
+    if Float.is_nan fb
+    then Float.is_nan fa
+    else (not (Float.is_nan fa)) && Int64.bits_of_float fa = Int64.bits_of_float fb
+  in
+  [ Float.nan, 1.; 1., Float.nan; -0., 0.; 0., -0. ]
+  |> List.iter (fun (a, b) ->
+    let raw = Ir.run g_max_pair [ s a; s b ] in
+    let opt = Ir.run g_max_cse [ s a; s b ] in
+    Check.bool
+      (Printf.sprintf "cse maximum(%h, %h) preserves IEEE-754" a b)
+      (List.length raw = 2 && List.length opt = 2 && List.for_all2 same_float opt raw))
 ;;
 
 (* ========================================================================== *)
