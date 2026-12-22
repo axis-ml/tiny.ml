@@ -7,7 +7,7 @@
 
 (library
  (name pjrt)
- (public_name tiny_ml.pjrt)
+ (package tiny_ml)
  (foreign_stubs
   (language c)
   (names pjrt_stubs)

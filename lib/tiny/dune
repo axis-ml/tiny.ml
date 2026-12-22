@@ -1,0 +1,8 @@
+; The user-facing library: one module, [Tiny]. Torch-style: parameters are
+; mutable cells that grad and jit find by being read. Built on the tracer
+; (functional, JAX-style; [Tiny.Expert]) and the backends.
+
+(library
+ (name tiny)
+ (public_name tiny_ml)
+ (libraries tracer backend pjrt))

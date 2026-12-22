@@ -6,7 +6,7 @@ let tree_name = function
   | name -> name ^ "_tree"
 ;;
 
-let tree_fn ~loc name = B.evar ~loc ("Tracer.Tree." ^ name)
+let tree_fn ~loc name = B.evar ~loc ("Tiny.Expert.Tracer.Tree." ^ name)
 
 let rec nest ~unit ~tuple = function
   | [] -> unit
@@ -27,7 +27,8 @@ let nest_exp ~loc = nest ~unit:(B.eunit ~loc) ~tuple:(B.pexp_tuple ~loc)
 let rec of_core_type (ty : core_type) =
   let loc = ty.ptyp_loc in
   match ty.ptyp_desc with
-  | Ptyp_constr ({ txt = Lident "value" | Ldot (_, "value"); _ }, []) ->
+  | Ptyp_constr
+      ({ txt = Lident ("value" | "tensor") | Ldot (_, ("value" | "tensor")); _ }, []) ->
     tree_fn ~loc "value"
   | Ptyp_constr ({ txt = Lident "unit"; _ }, []) -> tree_fn ~loc "unit"
   | Ptyp_constr ({ txt = Lident (("list" | "array") as c); _ }, [ a ]) ->
@@ -46,8 +47,8 @@ let rec of_core_type (ty : core_type) =
   | _ ->
     Location.raise_errorf
       ~loc
-      "ppx_tree: no Tree for this type (supported: value, unit, list, array, tuples, \
-       type variables, and types with their own _tree)"
+      "ppx_tree: no Tree for this type (supported: value, tensor, unit, list, array, \
+       tuples, type variables, and types with their own _tree)"
 ;;
 
 let of_record ~loc (fields : label_declaration list) =
@@ -63,7 +64,7 @@ let of_record ~loc (fields : label_declaration list) =
   let tuple_exp = List.map (B.evar ~loc) names |> nest_exp ~loc in
   let inner = List.map (fun f -> of_core_type f.pld_type) fields |> nest_tree ~loc in
   [%expr
-    Tracer.Tree.conv
+    Tiny.Expert.Tracer.Tree.conv
       ~to_tree:(fun [%p record_pat] -> [%e tuple_exp])
       ~of_tree:(fun [%p tuple_pat] -> [%e record_exp])
       [%e inner]]
@@ -104,7 +105,7 @@ let sig_gen =
     let loc = Expansion_context.Deriver.derived_item_loc ctxt in
     let value_of td =
       let self = core_type_of_type_declaration td in
-      let tree t = [%type: [%t t] Tracer.Tree.t] in
+      let tree t = [%type: [%t t] Tiny.Expert.Tracer.Tree.t] in
       let arrow (p, _) acc = [%type: [%t tree p] -> [%t acc]] in
       let ty = List.fold_right arrow td.ptype_params (tree self) in
       let name = { txt = tree_name td.ptype_name.txt; loc } in
