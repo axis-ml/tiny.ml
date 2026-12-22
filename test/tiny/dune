@@ -1,0 +1,7 @@
+; The Tiny API: params, value_and_grad, jit with param updates, optimizers.
+
+(test
+ (name test_tiny)
+ (deps
+  (env_var TINY_ML_PJRT_PLUGIN))
+ (libraries tiny_ml))

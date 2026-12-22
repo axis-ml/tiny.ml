@@ -2,6 +2,6 @@
 
 (library
  (name tiny_ml_examples)
- (libraries tiny_ml.tracer)
+ (libraries tiny_ml tracer)
  (preprocess
   (pps tiny_ml.ppx_tracer)))
