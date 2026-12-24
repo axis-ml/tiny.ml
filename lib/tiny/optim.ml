@@ -92,6 +92,14 @@ let sgd ?clip_norm ?(momentum = 0.) ~lr () =
 ;;
 
 let adam ?clip_norm ?(beta1 = 0.9) ?(beta2 = 0.999) ?(eps = 1e-8) ~lr () =
+  let check_beta name beta =
+    if not (0. <= beta && beta < 1.)
+    then invalid_arg ("Optim.adam: " ^ name ^ " must be in [0, 1)")
+  in
+  check_beta "beta1" beta1;
+  check_beta "beta2" beta2;
+  if not (Float.is_finite eps && eps > 0.)
+  then invalid_arg "Optim.adam: eps must be finite and positive";
   let moments_of = state_for (fun shape -> zeros shape, zeros shape, zeros [||]) in
   (* Each parameter advances only on steps that include its gradient. *)
   let update lr (p, g) =

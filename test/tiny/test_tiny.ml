@@ -47,6 +47,22 @@ let () =
       f ()))
 ;;
 
+let () =
+  let p = Param.create (Tensor.scalar 1.) in
+  let write x =
+    Param.set p x;
+    x
+  in
+  let x = Tensor.scalar 2. in
+  raises "Param.set under grad" (fun () -> grad write x);
+  raises "Param.set under vmap" (fun () -> vmap write (Tensor.array [| 2.; 3. |]));
+  let compiled = jit ~backend:Backend.interpreted write in
+  raises "jit write under grad" (fun () -> grad compiled x);
+  close "failed writes preserve p" ~expected:(Tensor.scalar 1.) (Param.get p);
+  ignore (compiled x);
+  close "jit commits concrete values" ~expected:x (Param.get p)
+;;
+
 let compile_batch ~backend f =
   let run =
     jit_tree
@@ -379,6 +395,19 @@ let () =
   let p = Param.create initial in
   Bigarray.Genarray.set (Expert.Tracer.Ops.to_ndarray initial) [||] 3.;
   close "Param.create owns its storage" ~expected:(Tensor.scalar 1.) (Param.get p)
+;;
+
+let () =
+  let adam = Optim.adam ~lr:0.01 in
+  List.iter
+    (fun beta ->
+       raises (Printf.sprintf "Adam beta1=%g" beta) (fun () -> adam ~beta1:beta ());
+       raises (Printf.sprintf "Adam beta2=%g" beta) (fun () -> adam ~beta2:beta ()))
+    [ -0.1; 1.; Float.nan; infinity ];
+  List.iter
+    (fun eps -> raises (Printf.sprintf "Adam eps=%g" eps) (fun () -> adam ~eps ()))
+    [ -1.; 0.; Float.nan; infinity ];
+  ignore (adam ~beta1:0. ~beta2:0. ())
 ;;
 
 let () =

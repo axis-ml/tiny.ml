@@ -53,7 +53,9 @@ module Param : sig
   val get : t -> tensor
 
   (** Replace the value immediately in eager code. A compiled call buffers
-      writes, sees its own writes and commits them on successful return. *)
+      writes, sees its own writes and commits them on successful return.
+      Storing a tracer outside a compiled call raises [Invalid_argument]
+      and leaves the parameter unchanged. *)
   val set : t -> tensor -> unit
 
   val shape : t -> int array
@@ -221,6 +223,8 @@ module Optim : sig
       combined L2 norm of all gradients before the update. *)
   val sgd : ?clip_norm:float -> ?momentum:float -> lr:float -> unit -> t
 
+  (** [beta1] and [beta2] must be in the range [0 <= beta < 1].
+      [eps] must be finite and positive. *)
   val adam
     :  ?clip_norm:float
     -> ?beta1:float

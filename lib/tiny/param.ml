@@ -54,7 +54,10 @@ let get p = read p !frames
 
 let set p v =
   match !frames with
-  | [] -> p.data <- v
+  | [] ->
+    if Option.is_none (Expert.Interp.to_ndarray_opt v)
+    then invalid_arg "Param.set: the stored value must be concrete";
+    p.data <- v
   | fr :: _ ->
     if fr.read_only then invalid_arg "value_and_grad: the function updates a Param";
     note fr p;
