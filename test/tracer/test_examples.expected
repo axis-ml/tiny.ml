@@ -36,16 +36,16 @@
 === training: fit an MLP to sin x with grad and jit ===
 
 -- training --
-  loss at step 0                 0.84
-  loss at step 400               0.0048
-  loss at step 800               0.0019
-  loss at step 1200              0.00098
-  loss at step 1600              0.00072
-  loss at step 2000              0.00045
+  loss at step 0                 0.36
+  loss at step 400               0.0093
+  loss at step 800               0.0038
+  loss at step 1200              0.0018
+  loss at step 1600              0.00096
+  loss at step 2000              0.00057
 
 -- the network against sin --
   x                              [-2.0 -0.5 1.0 2.5]
-  predict                        [-0.876 -0.475 0.849 0.582]
+  predict                        [-0.877 -0.479 0.859 0.576]
   sin x                          [-0.909 -0.479 0.841 0.598]
 
 === jit: trace to a graph, compile with jit ===
@@ -104,7 +104,7 @@
 
 -- while tracing there is no data to branch on --
   leaky 2, eager                 2.0
-  Ir.make leaky: stage tracer #38 f64[] has no concrete value: stage only knows its type, so its data cannot be read (e.g. for an if on a value)
+  Ir.make leaky: stage tracer #45 f64[] has no concrete value: stage only knows its type, so its data cannot be read (e.g. for an if on a value)
 
 -- Control.cond traces both branches, so it stages --
     params: %0:f64[]

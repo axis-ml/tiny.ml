@@ -366,7 +366,9 @@ let parse_args () =
       , "PATH Write JSON report" )
     ]
   in
-  let usage = "tiny_ml_mnist [OPTIONS]\n\nMNIST MLP training & benchmark for tiny.ml:" in
+  let usage =
+    "tiny_ml_bench_mnist [OPTIONS]\n\nMNIST MLP training & benchmark for tiny.ml:"
+  in
   Arg.parse
     (Arg.align spec)
     (fun s -> raise (Arg.Bad ("unexpected argument: " ^ s)))

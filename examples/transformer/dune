@@ -1,0 +1,3 @@
+(executable
+ (name transformer)
+ (libraries tiny_ml))

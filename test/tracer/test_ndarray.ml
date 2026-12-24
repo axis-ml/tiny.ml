@@ -305,9 +305,7 @@ let () =
   ; 0., -0., Some pos_zero_bits
   ]
   |> List.iter (fun (x, y, expected_bits) ->
-    let got =
-      Ndarray.maximum (Ndarray.scalar x) (Ndarray.scalar y) |> Ndarray.to_float
-    in
+    let got = Ndarray.maximum (Ndarray.scalar x) (Ndarray.scalar y) |> Ndarray.to_float in
     let ok =
       match expected_bits with
       | None -> Float.is_nan got

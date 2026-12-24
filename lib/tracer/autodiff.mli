@@ -199,6 +199,14 @@ module Ad : sig
   (** [(f x, grad f x)] in one pass. [f] returns a scalar. *)
   val value_and_grad : (value -> value) -> value -> value * value
 
+  (** Return auxiliary outputs without seeding their derivatives. *)
+  val value_and_grad_aux
+    :  wrt:'a Tree.t
+    -> aux:'b Tree.t
+    -> ('a -> value * 'b)
+    -> 'a
+    -> (value * 'b) * 'a
+
   (** Gradient for every leaf of [wrt], e.g. all model parameters. *)
   val value_and_grad_tree : wrt:'a Tree.t -> ('a -> value) -> 'a -> value * 'a
 

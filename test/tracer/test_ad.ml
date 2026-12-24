@@ -94,6 +94,19 @@ module _ : module type of Ad = struct
   let value_and_grad_tree = Ad.value_and_grad_tree
 
   let () =
+    let objective x = h x, (x, Ops.square x) in
+    let (loss, (v, sq)), grad =
+      Ad.value_and_grad_aux ~wrt:Tree.value ~aux:pair objective x
+    in
+    Check.value "aux loss" ~expected:(h x) loss;
+    Check.value "aux input" ~expected:x v;
+    Check.value "aux vector" ~expected:(Ops.square x) sq;
+    Check.value "aux leaves the gradient unchanged" ~expected:(Ad.grad h x) grad
+  ;;
+
+  let value_and_grad_aux = Ad.value_and_grad_aux
+
+  let () =
     let v, d = Ad.value_and_grad h x in
     Check.value "value_and_grad value" ~expected:(h x) v;
     Check.value "value_and_grad grad = 3x^2" ~expected:Ops.(scalar 3. * x * x) d;

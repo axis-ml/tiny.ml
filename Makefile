@@ -30,7 +30,8 @@ help:
 	@echo "  list       list the examples"
 	@echo "  <name>     run one example: $(EXAMPLES)"
 	@echo "  xla        run the XLA demo"
-	@echo "  mnist      run the MNIST benchmark (pass MNIST_ARGS=...)"
+	@echo "  mnist      train an MLP on MNIST with the Tiny API"
+	@echo "  bench      run the MNIST benchmark (pass BENCH_ARGS=...)"
 	@echo "  test       run the tests"
 	@echo "  promote    accept snapshot changes"
 	@echo "  lint       check formatting"
@@ -91,7 +92,11 @@ xla:
 
 .PHONY: mnist
 mnist:
-	$(DUNE) exec tiny_ml_mnist -- $(MNIST_ARGS)
+	$(DUNE) exec tiny_ml_mnist
+
+.PHONY: bench
+bench:
+	$(DUNE) exec tiny_ml_bench_mnist -- $(BENCH_ARGS)
 
 .PHONY: test
 test:
