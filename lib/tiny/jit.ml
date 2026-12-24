@@ -1,80 +1,59 @@
-(* jit over flat tensor lists. Params the function reads become hidden
-   inputs and params it writes hidden outputs, written back after each call;
-   so a compiled training step updates the model like an eager one. *)
+(* Parameter values and fresh random draws are hidden graph inputs.
+   Commit parameter writes from the hidden outputs after each call. *)
 
 open Tracer
 
-let default_backend =
-  lazy
-    (match Backend.Xla.of_env () with
-     | Some b -> b
-     | None -> Pass.jit)
+let default_backend = lazy (Option.value (Backend.Xla.of_env ()) ~default:Pass.jit)
+
+let compile (module B : Compile.Backend) f inputs =
+  let params, draws = Rng.collect (fun () -> Param.discover f inputs) in
+  let shapes = List.map Param.shape params in
+  let n = List.length inputs in
+  let flat args =
+    let xs, rest = Expert.Lists.split_at n args in
+    let noise, values = Expert.Lists.split_at (List.length draws) rest in
+    let subst = List.combine params values in
+    let (ys, structure), touched, writes =
+      Param.with_frame ~subst (fun () -> Rng.replay draws noise (fun () -> f xs))
+    in
+    if List.exists (fun p -> not (List.memq p params)) touched
+    then invalid_arg "jit: the function read different Params when traced again";
+    ys @ List.map snd writes, (structure, List.map fst writes)
+  in
+  let compiled = B.compile flat in
+  let run xs =
+    let outputs, (structure, written) =
+      compiled (xs @ List.map Rng.draw draws @ List.map Param.get params)
+    in
+    let ys, updates = Expert.Lists.split_at (Tree.num_leaves structure) outputs in
+    List.iter2 Param.set written updates;
+    ys, structure
+  in
+  (* A shape change can select a branch that reads different parameters. *)
+  let valid () = List.for_all2 (fun p shape -> Param.shape p = shape) params shapes in
+  valid, run
 ;;
 
-let jit_list ?backend f =
-  let backend =
-    match backend with
-    | Some b -> b
-    | None -> Lazy.force default_backend
-  in
-  let module B = (val backend : Compile.Backend) in
-  (* Per input avals: the params read, and the compiled function. *)
-  let entries = Hashtbl.create 4 in
-  let entry xs =
-    let avals = List.map Expert.Interp.aval xs in
-    match Hashtbl.find_opt entries avals with
-    | Some e -> e
-    | None ->
-      let ps = Param.discover f avals in
-      let n_xs = List.length xs in
-      let flat l =
-        let xs, vs =
-          List.filteri (fun i _ -> i < n_xs) l, List.filteri (fun i _ -> i >= n_xs) l
-        in
-        let ys, touched, writes =
-          Param.with_frame ~subst:(List.combine ps vs) (fun () -> f xs)
-        in
-        if List.exists (fun (p : Param.t) -> not (List.memq p ps)) touched
-        then invalid_arg "jit: the function read different Params when traced again";
-        ys @ List.map snd writes, (List.length ys, List.map fst writes)
+let jit_tree ?(backend = Lazy.force default_backend) ~input ~output f =
+  if backend == Compile.eager
+  then f
+  else (
+    let cache = Hashtbl.create 4 in
+    fun x ->
+      let xs, structure = Tree.flatten input x in
+      let inputs = List.map Expert.Interp.aval xs in
+      let key = structure, inputs in
+      let run =
+        match Hashtbl.find_opt cache key with
+        | Some (valid, run) when valid () -> run
+        | _ ->
+          let flat = Tree.flat_fn input output f structure in
+          let valid, run = compile backend flat inputs in
+          Hashtbl.replace cache key (valid, run);
+          run
       in
-      let e = ps, B.compile flat in
-      Hashtbl.add entries avals e;
-      e
-  in
-  fun xs ->
-    let ps, compiled = entry xs in
-    let outs, (n_ys, written) = compiled (xs @ List.map Param.get ps) in
-    let ys = List.filteri (fun i _ -> i < n_ys) outs in
-    let ws = List.filteri (fun i _ -> i >= n_ys) outs in
-    List.iter2 Param.set written ws;
-    ys
+      let ys, result = run xs in
+      Tree.unflatten output result ys)
 ;;
 
-let one = function
-  | [ y ] -> y
-  | _ -> assert false
-;;
-
-let jit ?backend f =
-  let g = jit_list ?backend (fun xs -> [ f (one xs) ]) in
-  fun x -> one (g [ x ])
-;;
-
-let jit2 ?backend f =
-  let g =
-    jit_list ?backend (function
-      | [ x; y ] -> [ f x y ]
-      | _ -> assert false)
-  in
-  fun x y -> one (g [ x; y ])
-;;
-
-let jit3 ?backend f =
-  let g =
-    jit_list ?backend (function
-      | [ x; y; z ] -> [ f x y z ]
-      | _ -> assert false)
-  in
-  fun x y z -> one (g [ x; y; z ])
-;;
+let jit ?backend f = jit_tree ?backend ~input:Tree.value ~output:Tree.value f

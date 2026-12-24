@@ -3,16 +3,32 @@
 A small JAX-style ML framework for OCaml: write numeric code once, then run,
 differentiate, batch or compile it.
 
-See `examples/training.ml` for an MLP fit to `sin x`.
-For a training loop with `Tiny.Nn` and `Tiny.Optim`, see [the MNIST example](examples/mnist/mnist.ml).
+## Easy to use API
 
-## Features
+```ocaml
+open Tiny
+
+let w = Param.create (Tensor.scalar 1.)
+let opt = Optim.sgd ~lr:0.125 ()
+
+let step (x, target) =
+  let loss, grads =
+    value_and_grad (fun () -> Nn.mse (Tensor.mul x (Param.get w)) target)
+  in
+  Optim.step opt grads;
+  loss
+;;
+```
+
+## Tracer features
+
+Access the underlying engine through `Tiny.Expert.Tracer`.
 
 - **`Ops`**: float64 n-d arrays, NumPy broadcasting, reductions, shape ops, `dot`, `dot_general`, batched `matmul`.
 - **`Ad`**: `jvp`, `deriv`, `jacfwd`, `vjp`, `grad`, `jacrev`, `hessian`.
   Reverse mode is linearize + transpose. Nests.
 - **`Vmap`**: `vmap` with per-leaf `in_axes` and `out_axis`.
-- **`Tree`**: pytrees; every transformation has a `_tree` form.
+- **`Tree`**: descriptions of structured inputs and outputs.
 - **`Ir`, `Compile`**: trace to a graph (`to_string`, `to_dot`); `jit`
   caches it as one `Call` op ($O(1)$ array-backed replay).
 - **`Pass`, `Analysis`**: graph passes (`dce`, `cse`, IEEE-754-safe `simplify`, `optimize`, `Pass.jit`) and static cost/liveness metrics (`flops`, `bytes_moved`, `peak_memory`, `memory_lower_bound`).
@@ -26,7 +42,7 @@ For a training loop with `Tiny.Nn` and `Tiny.Optim`, see [the MNIST example](exa
 All transformations compose: `jit`, `grad`, `jvp` and `vmap` nest freely.
 
 **Status:** early. Missing: dtypes beyond float64, `scan`,
-`custom_jvp`/`custom_vjp`, PRNG, device-resident arrays.
+`custom_jvp`/`custom_vjp`, device-side PRNG, device-resident arrays.
 
 ## Install
 
@@ -40,8 +56,7 @@ Then in your `dune` file:
 ```
 (executable
  (name main)
- (libraries tiny_ml)
- (preprocess (pps tiny_ml.ppx_tracer)))   ; optional
+ (libraries tiny_ml))
 ```
 
 With dune package management, add the pin to your `dune-project` instead:

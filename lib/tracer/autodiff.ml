@@ -710,11 +710,24 @@ module Ad = struct
 
   let vjp f x = vjp_tree ~input:Tree.value ~output:Tree.value f x
 
+  let value_and_grad_aux ~wrt ~aux f x =
+    let xs, structure = Tree.flatten wrt x in
+    let output = Tree.pair Tree.value aux in
+    let ys, out, lin = Vjp.linearize (flat_fn wrt output f structure) xs in
+    let ((loss, _) as result) = Tree.unflatten output out ys in
+    if Ops.rank loss <> 0
+    then
+      Error.type_error "grad: f must return a scalar, got %s" (Aval.to_string (aval loss));
+    (* Only seed the loss. Even a zero cotangent on a metric can produce
+       NaNs when its derivative is undefined. *)
+    let objective = { lin with outputs = [ List.hd lin.outputs ] } in
+    let gs = Transpose.transpose objective [ Ops.ones_like loss ] in
+    result, Tree.unflatten wrt structure gs
+  ;;
+
   let value_and_grad_tree ~wrt f x =
-    let y, back = vjp_tree ~input:wrt ~output:Tree.value f x in
-    if Ops.rank y <> 0
-    then Error.type_error "grad: f must return a scalar, got %s" (Aval.to_string (aval y));
-    y, back (Ops.ones_like y)
+    let (loss, ()), gs = value_and_grad_aux ~wrt ~aux:Tree.unit (fun x -> f x, ()) x in
+    loss, gs
   ;;
 
   let value_and_grad f x = value_and_grad_tree ~wrt:Tree.value f x

@@ -380,6 +380,10 @@ module Tree : sig
   (** No leaves. *)
   val unit : unit t
 
+  (** A label stored in the structure. It contributes no tensor leaves and
+      changing an input label selects a different compiled specialization. *)
+  val static_string : string t
+
   val pair : 'a t -> 'b t -> ('a * 'b) t
   val triple : 'a t -> 'b t -> 'c t -> ('a * 'b * 'c) t
 

@@ -32,26 +32,17 @@ let rec mkdir_p dir =
     Sys.mkdir dir 0o755)
 ;;
 
-let read_be_i32 ic =
-  let b = really_input_string ic 4 in
-  (Char.code b.[0] lsl 24)
-  lor (Char.code b.[1] lsl 16)
-  lor (Char.code b.[2] lsl 8)
-  lor Char.code b.[3]
-;;
-
 (* An IDX file of unsigned bytes: [magic], then its dims, then the data. *)
 let read_idx path ~magic ~rank ~scale =
   In_channel.with_open_bin path (fun ic ->
-    let m = read_be_i32 ic in
+    let m = input_binary_int ic in
     if m <> magic
     then Printf.ksprintf failwith "%s: bad IDX magic %d (expected %d)" path m magic;
-    let dims = Array.init rank (fun _ -> read_be_i32 ic) in
+    let dims = Array.init rank (fun _ -> input_binary_int ic) in
     let size = Array.fold_left ( * ) 1 dims in
     let buf = really_input_string ic size in
     let shape = if rank = 1 then dims else [| dims.(0); size / dims.(0) |] in
-    Ndarray.init shape (fun i -> float (Char.code (String.unsafe_get buf i)) *. scale)
-    |> Ops.of_ndarray)
+    Ndarray.init shape (fun i -> float (Char.code buf.[i]) *. scale) |> Ops.of_ndarray)
 ;;
 
 let mnist ?(dir = "data/mnist") ?(download = false) () =

@@ -15,7 +15,7 @@ type frame =
   ; writes : (int, value) Hashtbl.t
   ; seen : (int, unit) Hashtbl.t
   ; mutable touched : t list (* newest first *)
-  ; read_only : string option (* the transformation's name *)
+  ; read_only : bool
   }
 
 let frames : frame list ref = ref []
@@ -24,7 +24,7 @@ let next_id = ref 0
 let create v =
   let data =
     match Ops.to_ndarray v with
-    | a -> Ops.of_ndarray a
+    | a -> Tensor.of_ndarray a
     | exception Error _ -> invalid_arg "Param.create: the initial value must be concrete"
   in
   incr next_id;
@@ -56,18 +56,16 @@ let set p v =
   match !frames with
   | [] -> p.data <- v
   | fr :: _ ->
-    (match fr.read_only with
-     | Some name -> invalid_arg (name ^ ": the function updates a Param")
-     | None ->
-       note fr p;
-       Hashtbl.replace fr.writes p.id v)
+    if fr.read_only then invalid_arg "value_and_grad: the function updates a Param";
+    note fr p;
+    Hashtbl.replace fr.writes p.id v
 ;;
 
-let shape p = Ops.shape (get p)
+let shape p = Tensor.shape (get p)
 
 (* Runs [f] in a new frame; returns its result, the params it touched (in
    order) and its writes (in the same order). *)
-let with_frame ?read_only ?(subst = []) f =
+let with_frame ?(read_only = false) ?(subst = []) f =
   let fr =
     { subst = List.to_seq subst |> Seq.map (fun (p, v) -> p.id, v) |> Hashtbl.of_seq
     ; writes = Hashtbl.create 8
@@ -88,14 +86,13 @@ let with_frame ?read_only ?(subst = []) f =
   r, touched, writes
 ;;
 
-(* The params [f] touches, found by tracing it (types only, no data). *)
+(* Parameters touched by a shape-only trace, in first-use order. *)
 let discover f avals =
-  Ir.trace_aux
-    (fun xs ->
-       let _, touched, _ = with_frame (fun () -> f xs) in
-       [], touched)
-    avals
-  |> snd
+  let trace xs =
+    let _, touched, _ = with_frame (fun () -> f xs) in
+    [], touched
+  in
+  snd (Ir.trace_aux trace avals)
 ;;
 
 module Grads = struct
@@ -115,17 +112,21 @@ module Grads = struct
   let to_list g = g
 end
 
-let value_and_grad f =
-  let ps = discover (fun _ -> f ()) [] in
-  let loss, gs =
-    Ad.value_and_grad_tree
+let value_and_grad_aux ~aux f =
+  let ps, _ = Rng.collect (fun () -> discover (fun _ -> f ()) []) in
+  let result, gs =
+    Ad.value_and_grad_aux
+      ~aux
       ~wrt:(Tree.list Tree.value)
       (fun vs ->
-         let loss, _, _ =
-           with_frame ~read_only:"value_and_grad" ~subst:(List.combine ps vs) f
-         in
-         loss)
+         let result, _, _ = with_frame ~read_only:true ~subst:(List.combine ps vs) f in
+         result)
       (List.map get ps)
   in
-  loss, List.combine ps gs
+  result, List.combine ps gs
+;;
+
+let value_and_grad f =
+  let (loss, ()), gs = value_and_grad_aux ~aux:Tree.unit (fun () -> f (), ()) in
+  loss, gs
 ;;

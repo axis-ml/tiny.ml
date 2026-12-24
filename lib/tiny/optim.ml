@@ -3,21 +3,79 @@
 
 open Tracer
 
-type t = { step : Param.Grads.t -> unit }
+type t =
+  { lr : Param.t
+  ; clip_norm : float option
+  ; update : value -> Param.t * value -> unit
+  }
 
-let step o grads = o.step grads
+let learning_rate lr =
+  if not (Float.is_finite lr && lr >= 0.)
+  then invalid_arg "Optim: expected a finite, nonnegative learning rate";
+  Ops.scalar lr
+;;
 
-let sgd ?(momentum = 0.) ~lr () =
-  let velocity = Hashtbl.create 16 in
-  let velocity_of (p : Param.t) =
-    match Hashtbl.find_opt velocity p.id with
-    | Some v -> v
-    | None ->
-      let v = Param.create (Ops.zeros (Param.shape p)) in
-      Hashtbl.add velocity p.id v;
-      v
+let make ~lr ~clip_norm update =
+  Option.iter
+    (fun limit ->
+       if not (Float.is_finite limit && limit > 0.)
+       then invalid_arg "Optim: clip_norm must be finite and positive")
+    clip_norm;
+  { lr = Param.create (learning_rate lr); clip_norm; update }
+;;
+
+let set_lr opt lr = Param.set opt.lr (learning_rate lr)
+
+(* Scale once across all gradients, before updating momentum or moments. *)
+let clip limit grads =
+  let open Ops in
+  let sum =
+    List.fold_left (fun acc (_, g) -> acc + reduce_sum (square g)) (scalar 0.) grads
   in
-  let update (p, g) =
+  let bound = scalar limit in
+  let scale = bound / maximum bound (sqrt sum) in
+  List.map (fun (p, g) -> p, g * scale) grads
+;;
+
+let step opt grads =
+  let grads = Param.Grads.to_list grads in
+  let grads =
+    match opt.clip_norm with
+    | None -> grads
+    | Some limit -> clip limit grads
+  in
+  List.iter (opt.update (Param.get opt.lr)) grads
+;;
+
+let minimize opt objective =
+  let loss, grads = Param.value_and_grad objective in
+  step opt grads;
+  loss
+;;
+
+let minimize_aux ~aux opt objective =
+  let result, grads = Param.value_and_grad_aux ~aux objective in
+  step opt grads;
+  result
+;;
+
+(* Allocate optimizer state on the first gradient for each parameter. *)
+let state_for init =
+  let states = Hashtbl.create 16 in
+  fun (p : Param.t) ->
+    match Hashtbl.find_opt states p.id with
+    | Some state -> state
+    | None ->
+      let state = init (Param.shape p) in
+      Hashtbl.add states p.id state;
+      state
+;;
+
+let zeros shape = Param.create (Ops.zeros shape)
+
+let sgd ?clip_norm ?(momentum = 0.) ~lr () =
+  let velocity_of = state_for zeros in
+  let update lr (p, g) =
     let open Ops in
     let d =
       if momentum = 0.
@@ -28,41 +86,27 @@ let sgd ?(momentum = 0.) ~lr () =
         Param.set v d;
         d)
     in
-    Param.set p (Param.get p - (scalar lr * d))
+    Param.set p (Param.get p - (lr * d))
   in
-  { step = List.iter update }
+  make ~lr ~clip_norm update
 ;;
 
-let adam ?(beta1 = 0.9) ?(beta2 = 0.999) ?(eps = 1e-8) ~lr () =
-  let moments = Hashtbl.create 16 in
-  let moments_of (p : Param.t) =
-    match Hashtbl.find_opt moments p.id with
-    | Some mv -> mv
-    | None ->
-      let zeros () = Param.create (Ops.zeros (Param.shape p)) in
-      let mv = zeros (), zeros () in
-      Hashtbl.add moments p.id mv;
-      mv
-  in
-  let count = Param.create (Ops.scalar 0.) in
-  let step grads =
+let adam ?clip_norm ?(beta1 = 0.9) ?(beta2 = 0.999) ?(eps = 1e-8) ~lr () =
+  let moments_of = state_for (fun shape -> zeros shape, zeros shape, zeros [||]) in
+  (* Each parameter advances only on steps that include its gradient. *)
+  let update lr (p, g) =
+    let m, v, count = moments_of p in
     let open Ops in
     let t = Param.get count + scalar 1. in
-    Param.set count t;
-    (* 1 - beta^t, with t a tensor so the step count stays in the graph. *)
     let correction beta = scalar 1. - exp (t * scalar (Stdlib.log beta)) in
-    let c1 = correction beta1
-    and c2 = correction beta2 in
-    List.iter
-      (fun (p, g) ->
-         let m, v = moments_of p in
-         let m' = (scalar beta1 * Param.get m) + (scalar (1. -. beta1) * g) in
-         let v' = (scalar beta2 * Param.get v) + (scalar (1. -. beta2) * square g) in
-         Param.set m m';
-         Param.set v v';
-         let update = scalar lr * (m' / c1) / (sqrt (v' / c2) + scalar eps) in
-         Param.set p (Param.get p - update))
-      grads
+    let m' = (scalar beta1 * Param.get m) + (scalar (1. -. beta1) * g) in
+    let v' = (scalar beta2 * Param.get v) + (scalar (1. -. beta2) * square g) in
+    let m_hat = m' / correction beta1 in
+    let v_hat = v' / correction beta2 in
+    Param.set count t;
+    Param.set m m';
+    Param.set v v';
+    Param.set p (Param.get p - (lr * m_hat / (sqrt v_hat + scalar eps)))
   in
-  { step }
+  make ~lr ~clip_norm update
 ;;

@@ -17,7 +17,7 @@
   test_dot_general
   test_ppx
   test_examples)
- (libraries tiny_ml tracer tiny_ml_examples)
+ (libraries tiny_ml.tracer tiny_ml_examples)
  (preprocess
   (per_module
    ((pps tiny_ml.ppx_tracer)

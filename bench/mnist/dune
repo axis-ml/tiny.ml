@@ -4,6 +4,6 @@
 (executable
  (public_name tiny_ml_bench_mnist)
  (name mnist)
- (libraries tiny_ml tracer backend pjrt unix)
+ (libraries tiny_ml.tracer tiny_ml.backend tiny_ml.pjrt unix)
  (preprocess
   (pps tiny_ml.ppx_tracer)))

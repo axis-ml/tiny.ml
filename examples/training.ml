@@ -26,21 +26,16 @@ let run () =
   let opt = Optim.sgd ~lr:0.1 () in
   let x = Tensor.linspace (-3.) 3. 32 |> Tensor.reshape ~shape:[| 32; 1 |] in
   let y = Tensor.sin x in
-  let step =
-    jit2 (fun x y ->
-      let loss, grads = value_and_grad (fun () -> Nn.mse (Nn.forward model x) y) in
-      Optim.step opt grads;
-      loss)
-  in
+  let step = train_with_metrics opt (fun (x, y) -> Nn.mse (model x) y, []) in
   title "training";
   for i = 0 to 2000 do
-    let loss = step x y in
+    let loss, _ = step (x, y) in
     if i mod 400 = 0 then log_loss i loss
   done;
   title "the network against sin";
   let probe = Tensor.array ~shape:[| 4; 1 |] [| -2.; -0.5; 1.; 2.5 |] in
   flat probe |> print "x";
-  Nn.forward model probe |> print_approx "predict";
+  model probe |> print_approx "predict";
   Tensor.sin probe |> print_approx "sin x"
 ;;
 

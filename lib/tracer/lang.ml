@@ -607,10 +607,17 @@ module Ops = struct
 
   let array ?shape data =
     let shape = Option.value shape ~default:[| Array.length data |] in
-    if Array.length data <> Shape.numel shape
+    if Array.exists (fun d -> d < 0) shape
+    then Error.type_error "array: negative dimension in shape %s" (Shape.to_string shape);
+    let multiply n d =
+      if d <> 0 && n > max_int / d
+      then Error.type_error "array: shape %s is too large" (Shape.to_string shape);
+      n * d
+    in
+    if Array.length data <> Array.fold_left multiply 1 shape
     then
       Error.type_error
-        "Ops.array: %d elements cannot fill shape %s"
+        "array: %d elements cannot fill shape %s"
         (Array.length data)
         (Shape.to_string shape);
     of_ndarray (Ndarray.of_array shape data)
@@ -889,39 +896,27 @@ module Ops = struct
     and sy = shape y in
     let rx = Array.length sx
     and ry = Array.length sy in
+    if rx = 0 || ry = 0
+    then Error.type_error "matmul: scalar operand %s and %s" (shape_str sx) (shape_str sy);
+    let k = sx.(rx - 1)
+    and k' = sy.(max 0 (ry - 2)) in
+    if k <> k'
+    then
+      Error.type_error
+        "matmul: shapes %s and %s require matching inner dimensions, got %d and %d"
+        (shape_str sx)
+        (shape_str sy)
+        k
+        k';
     if rx <= 2 && ry <= 2
     then dot x y
-    else if rx = 0 || ry = 0
-    then Error.type_error "matmul: scalar operand %s and %s" (shape_str sx) (shape_str sy)
     else if rx = 1
-    then (
-      if sx.(0) <> sy.(ry - 2)
-      then
-        Error.type_error
-          "matmul: shapes %s and %s are not aligned"
-          (shape_str sx)
-          (shape_str sy);
-      dot_general ~contracting:([ 0 ], [ ry - 2 ]) x y)
+    then dot_general ~contracting:([ 0 ], [ ry - 2 ]) x y
     else if ry = 1
-    then (
-      if sx.(rx - 1) <> sy.(0)
-      then
-        Error.type_error
-          "matmul: shapes %s and %s are not aligned"
-          (shape_str sx)
-          (shape_str sy);
-      dot_general ~contracting:([ rx - 1 ], [ 0 ]) x y)
+    then dot_general ~contracting:([ rx - 1 ], [ 0 ]) x y
     else (
       let m = sx.(rx - 2)
-      and k = sx.(rx - 1)
-      and k' = sy.(ry - 2)
       and n = sy.(ry - 1) in
-      if k <> k'
-      then
-        Error.type_error
-          "matmul: shapes %s and %s are not aligned"
-          (shape_str sx)
-          (shape_str sy);
       let bx = Array.sub sx 0 (rx - 2)
       and by = Array.sub sy 0 (ry - 2) in
       match Shape.broadcast_shapes bx by with
@@ -953,6 +948,7 @@ module Tree = struct
   type _ t =
     | Value : value t
     | Unit : unit t
+    | Static_string : string t
     | Pair : 'a t * 'b t -> ('a * 'b) t
     | List : 'a t -> 'a list t
     | Array : 'a t -> 'a array t
@@ -965,17 +961,20 @@ module Tree = struct
 
   type structure =
     | Leaf
+    | Label of string
     | Node of structure list
 
   let rec equal_structure a b =
     match a, b with
     | Leaf, Leaf -> true
     | Node xs, Node ys -> List.equal equal_structure xs ys
-    | Leaf, Node _ | Node _, Leaf -> false
+    | Label x, Label y -> String.equal x y
+    | _ -> false
   ;;
 
   let value = Value
   let unit = Unit
+  let static_string = Static_string
   let pair a b = Pair (a, b)
   let list a = List a
   let array a = Array a
@@ -993,6 +992,7 @@ module Tree = struct
     match t with
     | Value -> x :: acc, Leaf
     | Unit -> acc, Node []
+    | Static_string -> acc, Label x
     | Pair (a, b) ->
       let x, y = x in
       let acc, sx = flat a acc x in
@@ -1017,6 +1017,7 @@ module Tree = struct
 
   let rec num_leaves = function
     | Leaf -> 1
+    | Label _ -> 0
     | Node ss -> List.fold_left (fun n s -> n + num_leaves s) 0 ss
   ;;
 
@@ -1038,6 +1039,7 @@ module Tree = struct
        | v :: rest -> v, rest
        | [] -> mismatch ())
     | Unit, Node [] -> (), leaves
+    | Static_string, Label x -> x, leaves
     | Pair (a, b), Node [ sx; sy ] ->
       let x, leaves = unflat a sx leaves in
       let y, leaves = unflat b sy leaves in

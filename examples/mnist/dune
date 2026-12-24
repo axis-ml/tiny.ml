@@ -2,5 +2,5 @@
 
 (executable
  (public_name tiny_ml_mnist)
- (name mnist)
+ (name train)
  (libraries tiny_ml))

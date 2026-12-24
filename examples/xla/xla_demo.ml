@@ -83,17 +83,12 @@ let train ~steps backend =
   Random.seed 42;
   let model = Nn.sequential [ Nn.linear 1 hidden; Nn.tanh; Nn.linear hidden 1 ] in
   let opt = Optim.sgd ~lr:0.05 () in
-  let loss0 = Nn.mse (Nn.forward model xs) ys in
-  let step =
-    jit2 ~backend (fun x y ->
-      let loss, grads = value_and_grad (fun () -> Nn.mse (Nn.forward model x) y) in
-      Optim.step opt grads;
-      loss)
-  in
+  let loss0 = Nn.mse (model xs) ys in
+  let step = train_with_metrics ~backend opt (fun (x, y) -> Nn.mse (model x) y, []) in
   for _ = 1 to steps do
-    ignore (step xs ys)
+    ignore (step (xs, ys))
   done;
-  model, loss0, Nn.mse (Nn.forward model xs) ys
+  model, loss0, Nn.mse (model xs) ys
 ;;
 
 let training client =
@@ -129,14 +124,10 @@ let training client =
     let probe = Tensor.array ~shape:[| 5; 1 |] [| -2.5; -1.; 0.; 1.; 2.5 |] in
     print "x" (Tensor.reshape ~shape:[| 5 |] probe);
     print "sin x" (Tensor.reshape ~shape:[| 5 |] (Tensor.sin probe));
-    print "xla network" (Tensor.reshape ~shape:[| 5 |] (Nn.forward xla_model probe));
+    print "xla network" (Tensor.reshape ~shape:[| 5 |] (xla_model probe));
     Printf.printf
       "  xla and eager predictions agree: %b\n"
-      (Tensor.allclose
-         ~rtol:1e-6
-         ~atol:1e-9
-         (Nn.forward xla_model xs)
-         (Nn.forward eager_model xs))
+      (Tensor.allclose ~rtol:1e-6 ~atol:1e-9 (xla_model xs) (eager_model xs))
 ;;
 
 let () =

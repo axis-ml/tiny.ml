@@ -4,5 +4,5 @@
 
 (library
  (name backend)
- (package tiny_ml)
- (libraries tracer pjrt))
+ (public_name tiny_ml.backend)
+ (libraries tiny_ml.tracer tiny_ml.pjrt))

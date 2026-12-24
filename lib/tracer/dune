@@ -5,4 +5,4 @@
 
 (library
  (name tracer)
- (package tiny_ml))
+ (public_name tiny_ml.tracer))

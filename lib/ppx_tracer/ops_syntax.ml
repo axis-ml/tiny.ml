@@ -1,7 +1,7 @@
 open Ppxlib
 module B = Ast_builder.Default
 
-let ops ~loc name = B.evar ~loc ("Tiny.Tensor." ^ name)
+let ops ~loc name = B.evar ~loc ("Tracer.Ops." ^ name)
 let app ~loc f args = B.eapply ~loc f args
 
 (* [call ~loc table key args] applies the Ops function [table] maps [key] to. *)
@@ -47,7 +47,7 @@ let lift e =
   match e.pexp_desc with
   | Pexp_constant (Pconst_float _) ->
     let loc = e.pexp_loc in
-    [%expr Tiny.Tensor.scalar [%e e]]
+    [%expr Tracer.Ops.scalar [%e e]]
   | _ -> e
 ;;
 
@@ -67,7 +67,7 @@ let rewrite e =
      | Some _ ->
        B.pexp_apply ~loc (ops ~loc "pow") [ Labelled "exponent", b; Nolabel, lift a ]
      | None ->
-       [%expr Tiny.Tensor.exp (Tiny.Tensor.mul [%e lift b] (Tiny.Tensor.log [%e lift a]))])
+       [%expr Tracer.Ops.exp (Tracer.Ops.mul [%e lift b] (Tracer.Ops.log [%e lift a]))])
   | Pexp_apply
       ( { pexp_desc = Pexp_ident { txt = Lident op; _ }; _ }
       , [ (Nolabel, a); (Nolabel, b) ] )
@@ -76,7 +76,7 @@ let rewrite e =
     -> app ~loc (ops ~loc "neg") [ a ]
   | Pexp_apply
       ( { pexp_desc = Pexp_ident { txt = Lident ("float_of_int" | "float"); _ }; _ }
-      , [ (Nolabel, n) ] ) -> [%expr Tiny.Tensor.scalar (Stdlib.float_of_int [%e n])]
+      , [ (Nolabel, n) ] ) -> [%expr Tracer.Ops.scalar (Stdlib.float_of_int [%e n])]
   | Pexp_apply ({ pexp_desc = Pexp_ident { txt = id; _ }; _ }, [ (Nolabel, a) ])
     when List.mem_assoc id funcs -> call ~loc funcs id [ lift a ]
   | Pexp_apply
@@ -99,7 +99,7 @@ let region ~loc body =
   let body = mapper#expression body in
   let e =
     [%expr
-      let open! Tiny.Tensor in
+      let open! Tracer.Ops in
       [%e body]]
   in
   let silence_unused_open = PStr [ B.pstr_eval ~loc (B.estring ~loc "-33") [] ] in

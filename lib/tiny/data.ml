@@ -2,21 +2,18 @@
 
 open Tracer
 
-(* Rows [idx.(offset) .. idx.(offset + len - 1)] of [a], as a new tensor. *)
-let take a idx ~offset ~len =
-  let shape = Ndarray.shape a in
-  let row = Ndarray.size a / shape.(0) in
-  let src = Bigarray.reshape_1 a (Ndarray.size a) in
-  let out_shape = Array.copy shape in
-  out_shape.(0) <- len;
-  let out = Ndarray.zeros out_shape in
-  let dst = Bigarray.reshape_1 out (len * row) in
-  for i = 0 to len - 1 do
-    Bigarray.Array1.blit
-      (Bigarray.Array1.sub src (idx.(offset + i) * row) row)
-      (Bigarray.Array1.sub dst (i * row) row)
-  done;
-  Ops.of_ndarray out
+let take a order ~offset ~len =
+  let open Bigarray.Genarray in
+  match order with
+  | None -> Tensor.of_ndarray (sub_left a offset len)
+  | Some idx ->
+    let shape = dims a in
+    shape.(0) <- len;
+    let out = create Bigarray.float64 Bigarray.c_layout shape in
+    for i = 0 to len - 1 do
+      blit (sub_left a idx.(offset + i) 1) (sub_left out i 1)
+    done;
+    Ops.of_ndarray out
 ;;
 
 let batches ?(shuffle = false) ?(drop_last = false) ~size (x, y) =
@@ -26,10 +23,10 @@ let batches ?(shuffle = false) ?(drop_last = false) ~size (x, y) =
   if (Ndarray.shape y).(0) <> n
   then invalid_arg "Data.batches: x and y have different numbers of rows";
   if size <= 0 then invalid_arg "Data.batches: size must be positive";
-  let idx = if shuffle then Rng.permutation n else Array.init n Fun.id in
+  let order = if shuffle then Some (Rng.permutation n) else None in
   let count = if drop_last then n / size else (n + size - 1) / size in
   Seq.init count (fun b ->
     let offset = b * size in
     let len = min size (n - offset) in
-    take x idx ~offset ~len, take y idx ~offset ~len)
+    take x order ~offset ~len, take y order ~offset ~len)
 ;;

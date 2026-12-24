@@ -1,0 +1,7 @@
+{0 Roadmap}
+
+{ul
+{- {b Stabilize the public API.} Keep differentiation, parameter updates
+   and compilation independent. Document when each runs and how it can fail.}
+{- {b Scale training.} Add indexed embedding lookup, device-side random
+   sampling and checkpoints that restore the next training step.}}
