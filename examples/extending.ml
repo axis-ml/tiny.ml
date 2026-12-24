@@ -1,12 +1,15 @@
-open Tracer
-open Expert
+open Tiny
 open Common
+module Tracer = Expert.Tracer
+module Define = Tracer.Expert.Define
+module Interp = Tracer.Expert.Interp
+module Prim = Tracer.Expert.Prim
 
 let softplus =
   Define.unary
     ~name:"softplus"
     ~impl:(fun x -> Float.log1p (Float.exp x))
-    ~deriv:(fun x t -> Ops.(t * logistic x))
+    ~deriv:(fun x t -> Tensor.(t * logistic x))
 ;;
 
 let trace_ops f x =
@@ -19,14 +22,14 @@ let trace_ops f x =
 ;;
 
 let run () =
-  let xs = Ops.array [| -1.; 0.; 1. |] in
+  let xs = Tensor.array [| -1.; 0.; 1. |] in
   title "softplus, a new primitive";
   print "softplus xs" (softplus xs);
-  print "deriv softplus xs" (Ad.deriv softplus xs);
-  print "logistic xs (by hand)" (Ops.logistic xs);
-  Ad.grad (fun x -> softplus x |> Ops.reduce_sum) xs |> print "grad (sum (softplus xs))";
+  print "deriv softplus xs" (Tracer.Ad.deriv softplus xs);
+  print "logistic xs (by hand)" (Tensor.logistic xs);
+  grad (fun x -> softplus x |> Tensor.reduce_sum) xs |> print "grad (sum (softplus xs))";
   title "the primitives run by deriv softplus";
-  trace_ops (Ad.deriv softplus) xs |> print "result"
+  trace_ops (Tracer.Ad.deriv softplus) xs |> print "result"
 ;;
 
 let example =

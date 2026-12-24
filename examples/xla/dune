@@ -5,4 +5,4 @@
 (executable
  (public_name tiny_ml_xla)
  (name xla_demo)
- (libraries tracer backend pjrt unix))
+ (libraries tiny_ml unix))
