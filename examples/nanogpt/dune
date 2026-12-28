@@ -1,0 +1,3 @@
+(executable
+ (name nanogpt)
+ (libraries tiny_ml))
