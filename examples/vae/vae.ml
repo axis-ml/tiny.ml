@@ -9,7 +9,7 @@ let logvar_head = Nn.linear 400 latent
 let decode = Nn.sequential [ Nn.linear latent 400; Nn.relu; Nn.linear 400 784 ]
 let opt = Optim.adam ~lr:1e-3 ()
 
-let objective (x, _) =
+let objective x =
   let h = encode x in
   let mu = mean_head h in
   let logvar = logvar_head h in
@@ -19,24 +19,25 @@ let objective (x, _) =
   let kl =
     Tensor.(scale (reduce_sum (square mu + exp logvar - logvar - scalar 1.)) ~by:0.5)
   in
-  Tensor.add recon kl, [ "reconstruction", recon; "KL", kl ]
+  Tensor.add recon kl, (recon, kl)
 ;;
 
-let step = train_with_metrics opt objective
+let step = train_tree ~input:Tree.value ~metrics:Tree.(pair value value) opt objective
 
 let () =
   let train_set, test_set = Datasets.mnist ~download:true () in
   let batches = Data.batches ~size:4 in
   batches train_set
   |> Seq.take 3
-  |> Seq.iteri (fun i batch ->
-    let loss, metrics = step batch in
-    Printf.printf "step %d  loss %.3f" (i + 1) (Tensor.to_float loss);
-    List.iter
-      (fun (name, value) -> Printf.printf "  %s %.3f" name (Tensor.to_float value))
-      metrics;
-    print_newline ());
-  let test_batch, _ = Option.get (Seq.uncons (batches test_set)) in
+  |> Seq.iteri (fun i (x, _) ->
+    let loss, (recon, kl) = step x in
+    Printf.printf
+      "step %d  loss %.3f  reconstruction %.3f  KL %.3f\n"
+      (i + 1)
+      (Tensor.to_float loss)
+      (Tensor.to_float recon)
+      (Tensor.to_float kl));
+  let (test_batch, _), _ = Option.get (Seq.uncons (batches test_set)) in
   Printf.printf "test batch loss %.3f\n" (Tensor.to_float (fst (objective test_batch)));
   let generated = Tensor.logistic (decode (Random.normal [| 4; latent |])) in
   Printf.printf "generated mean pixel %.3f\n" (Tensor.to_float (Tensor.mean generated))

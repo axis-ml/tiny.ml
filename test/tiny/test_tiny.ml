@@ -27,6 +27,70 @@ let counting () =
   Expert.Tracer.Pass.jit_with ~on_trace:(fun _ -> incr traces), traces
 ;;
 
+let () =
+  let lookup, table = Nn.embedding_with_table 3 2 in
+  let bias = Param.create (Tensor.scalar 1.) in
+  let model ids =
+    let x = lookup ids |> Nn.dropout ~p:0.5 in
+    let logits = Tensor.matmul x (Tensor.transpose (Param.get table)) in
+    Tensor.add logits (Param.get bias)
+  in
+  let ids = Tensor.arange 3 in
+  Random.seed 5;
+  let next_draw = Random.normal [| 2 |] in
+  Random.seed 5;
+  let ps = Param.collect (fun () -> model ids) in
+  check "collect shared weights once in order" (List.equal ( == ) ps [ table; bias ]);
+  close "collect preserves RNG" ~expected:next_draw (Random.normal [| 2 |]);
+  raises "collect rejects writes" (fun () ->
+    Param.collect (fun () -> Param.set bias (Tensor.scalar 0.)));
+  raises "invalid token" (fun () -> lookup (Tensor.scalar 3.))
+;;
+
+let () =
+  let scalar = Tensor.scalar in
+  let a = Param.create (scalar 1.) in
+  let b = Param.create (scalar 1.) in
+  let c = Param.create (scalar 1.) in
+  let first = Grads.of_list [ a, scalar 2.; b, scalar 4. ] in
+  let second = Grads.of_list [ c, scalar 8.; a, scalar 6. ] in
+  let total = Grads.add first second in
+  close "accumulate shared gradient" ~expected:(scalar 8.) (Grads.get total a);
+  close "keep left gradient" ~expected:(scalar 4.) (Grads.get total b);
+  let mean = Grads.map total ~f:(fun _ g -> Tensor.scale g ~by:0.5) in
+  let update lr p =
+    Optim.step (Optim.sgd ~lr ()) (Grads.filter mean ~f:(fun q -> p == q))
+  in
+  update 0.5 a;
+  update 0.25 c;
+  close "first rate" ~expected:(scalar (-1.)) (Param.get a);
+  close "frozen weight" ~expected:(scalar 1.) (Param.get b);
+  close "second rate" ~expected:(scalar 0.) (Param.get c);
+  raises "duplicate gradient" (fun () -> Grads.of_list [ a, scalar 1.; a, scalar 2. ]);
+  raises "wrong gradient shape" (fun () ->
+    Grads.map first ~f:(fun _ _ -> Tensor.ones [| 1 |]));
+  Param.set b (Tensor.ones [| 2 |]);
+  let fresh = Grads.of_list [ b, Tensor.ones [| 2 |] ] in
+  raises "no broadcasting during accumulation" (fun () -> Grads.add first fresh);
+  raises "stale gradient shape" (fun () -> Optim.step (Optim.sgd ~lr:1. ()) first);
+  close "no partial step" ~expected:(scalar (-1.)) (Param.get a)
+;;
+
+let () =
+  let w = Param.create (Tensor.scalar 1.) in
+  let opt = Optim.sgd ~lr:0.25 () in
+  let microbatch x = snd (value_and_grad (fun () -> Tensor.mul x (Param.get w))) in
+  let step =
+    jit ~backend:Backend.interpreted (fun x ->
+      Grads.add (microbatch x) (microbatch (Tensor.scalar 2.))
+      |> Grads.map ~f:(fun _ g -> Tensor.scale g ~by:0.5)
+      |> Optim.step opt;
+      Param.get w)
+  in
+  close "compiled accumulation" ~expected:(Tensor.scalar 0.25) (step (Tensor.scalar 4.));
+  close "cached accumulation" ~expected:(Tensor.scalar 0.) (step (Tensor.scalar 0.))
+;;
+
 (* d/dw sum((x w)^2) = 2 x^T (x w). *)
 let () =
   let w = Param.create (Tensor.array ~shape:[| 2; 1 |] [| 0.5; -1. |]) in
@@ -61,6 +125,16 @@ let () =
   close "failed writes preserve p" ~expected:(Tensor.scalar 1.) (Param.get p);
   ignore (compiled x);
   close "jit commits concrete values" ~expected:x (Param.get p)
+;;
+
+let () =
+  let unstable =
+    jit ~backend:Backend.interpreted (fun x ->
+      let p = Param.create (Tensor.scalar 1.) in
+      Tensor.add x (Param.get p))
+  in
+  raises "jit rejects a new parameter on the second trace" (fun () ->
+    unstable (Tensor.scalar 0.))
 ;;
 
 let compile_batch ~backend f =
@@ -208,7 +282,7 @@ let () =
   let labels = Tensor.array [| 0.; 1. |] in
   let run name backend =
     let compile = compile_batch ~backend in
-    let loss = compile Nn.cross_entropy in
+    let loss = compile Loss.cross_entropy in
     let accuracy = compile Nn.accuracy in
     let gradient = compile (fun x y -> grad (fun z -> Nn.cross_entropy z y) x) in
     List.iter
@@ -221,10 +295,11 @@ let () =
          List.iter
            (fun bad ->
               let y = Tensor.array [| 0.; bad |] in
-              check
-                (Printf.sprintf "%s: invalid label %g" prefix bad)
-                (Float.is_nan (Tensor.to_float (f logits y))))
-           [ -1.; 2.; 0.5; Float.nan ])
+              let test = Printf.sprintf "%s: invalid label %g" prefix bad in
+              if backend == Backend.eager
+              then raises test (fun () -> f logits y)
+              else check test (Float.is_nan (Tensor.to_float (f logits y))))
+           [ -1.; 2.; 0.5; Float.nan; infinity ])
       [ "loss", loss; "accuracy", accuracy ];
     close
       (name ^ ": uniform logits predict class zero")
@@ -278,7 +353,7 @@ let () =
   let fit =
     train opt (fun _ ->
       let w = Param.get p in
-      Tensor.square w, w)
+      Loss.mse w (Tensor.scalar 0.), w)
   in
   let loss, before = fit (Tensor.scalar 3., Tensor.scalar 0.) in
   close "train returns original loss" ~expected:(Tensor.scalar 4.) loss;
@@ -286,9 +361,25 @@ let () =
   close "train applies one step" ~expected:(Tensor.scalar 1.) (Param.get p)
 ;;
 
-let weight = Param.create (Tensor.scalar 0.)
+let () =
+  let w = Param.create (Tensor.scalar 1.) in
+  let step =
+    train_tree
+      ~input:Tree.(triple value value value)
+      ~metrics:Tree.unit
+      (Optim.sgd ~lr:0.125 ())
+      (fun (x, y, mask) ->
+         Tensor.(reduce_sum (mask * square ((x * Param.get w) - y))), ())
+  in
+  let loss, () =
+    step (Tensor.array [| 2.; 10. |], Tensor.array [| 4.; 0. |], Tensor.array [| 1.; 0. |])
+  in
+  close "masked batch loss" ~expected:(Tensor.scalar 4.) loss;
+  close "masked batch update" ~expected:(Tensor.scalar 2.) (Param.get w)
+;;
 
 let stochastic =
+  let weight = Param.create (Tensor.scalar 0.) in
   jit_tree
     ~input:Tree.value
     ~output:Tree.(pair value metrics_tree)
@@ -325,7 +416,7 @@ let () =
 let () =
   let x = Tensor.array [| -1000.; 0.; 1000. |] in
   let y = Tensor.array [| 0.; 1.; 1. |] in
-  let f x = Nn.binary_cross_entropy_with_logits ~reduction:`Sum x y in
+  let f x = Loss.binary_cross_entropy_with_logits ~reduction:`Sum x y in
   close "stable Bernoulli loss" ~expected:(Tensor.scalar (log 2.)) (f x);
   close "Bernoulli gradient" ~expected:(Tensor.array [| 0.; -0.5; 0. |]) (grad f x);
   close
@@ -350,15 +441,26 @@ let () =
     "layer norm centers features"
     ~expected:(Tensor.zeros [| 2; 4 |])
     (Tensor.mean ~axes:[ -1 ] (norm x));
-  close "eval dropout is identity" ~expected:x (Nn.dropout ~training:false ~p:0.5 x);
-  let dropout = Nn.dropout ~training:true ~p:0.5 in
-  let compiled = jit ~backend:Backend.interpreted dropout in
+  raises "invalid dropout at construction" (fun () -> Nn.dropout ~p:1.);
+  let dropout = Nn.dropout ~p:0.5 in
+  let backend, traces = counting () in
+  let compiled = jit ~backend dropout in
   Random.seed 10;
   let expected = List.init 2 (fun _ -> dropout x) in
   Random.seed 10;
   List.iter
     (fun expected -> close "dropout matches eager" ~expected (compiled x))
-    expected
+    expected;
+  close "cached dropout in eval" ~expected:x (Nn.eval (fun () -> compiled x));
+  raises "nested eval exception" (fun () ->
+    Nn.eval (fun () ->
+      Nn.eval ignore;
+      check "outer eval preserved" (not (Nn.is_training ()));
+      invalid_arg "stop"));
+  check "training restored" (Nn.is_training ());
+  Random.seed 10;
+  close "back to training" ~expected:(List.hd expected) (compiled x);
+  check "one trace per mode" (!traces = 2)
 ;;
 
 let () =
@@ -367,10 +469,11 @@ let () =
     let embed = Nn.embedding 4 8 in
     let block = Nn.transformer_block ~causal:true ~heads:2 ~dropout_p:0.1 ~hidden:16 8 in
     let head = Nn.linear 8 4 in
+    let model = Nn.sequential [ embed; block; head ] in
     let opt = Optim.adam ~lr:0.01 () in
     let step =
       train ~backend opt (fun (ids, targets) ->
-        let logits = ids |> embed |> block ~training:true |> head in
+        let logits = model ids in
         Nn.cross_entropy logits targets, Nn.accuracy logits targets)
     in
     let ids = Tensor.array ~shape:[| 2; 3 |] [| 0.; 1.; 2.; 3.; 1.; 0. |] in

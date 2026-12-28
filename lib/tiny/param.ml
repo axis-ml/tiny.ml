@@ -59,18 +59,24 @@ let set p v =
     then invalid_arg "Param.set: the stored value must be concrete";
     p.data <- v
   | fr :: _ ->
-    if fr.read_only then invalid_arg "value_and_grad: the function updates a Param";
+    if fr.read_only
+    then
+      invalid_arg "Param.set: cannot write during parameter collection or differentiation";
     note fr p;
     Hashtbl.replace fr.writes p.id v
 ;;
 
 let shape p = Tensor.shape (get p)
 
-(* Runs [f] in a new frame; returns its result, the params it touched (in
-   order) and its writes (in the same order). *)
+let by_id pairs =
+  let table = Hashtbl.create 16 in
+  List.iter (fun (p, v) -> Hashtbl.add table p.id v) pairs;
+  table
+;;
+
 let with_frame ?(read_only = false) ?(subst = []) f =
   let fr =
-    { subst = List.to_seq subst |> Seq.map (fun (p, v) -> p.id, v) |> Hashtbl.of_seq
+    { subst = by_id subst
     ; writes = Hashtbl.create 8
     ; seen = Hashtbl.create 8
     ; touched = []
@@ -79,51 +85,93 @@ let with_frame ?(read_only = false) ?(subst = []) f =
   in
   let outer = !frames in
   frames := fr :: outer;
-  let r = Fun.protect ~finally:(fun () -> frames := outer) f in
-  let touched = List.rev fr.touched in
-  let writes =
-    List.filter_map
-      (fun p -> Hashtbl.find_opt fr.writes p.id |> Option.map (fun v -> p, v))
-      touched
+  let result = Fun.protect ~finally:(fun () -> frames := outer) f in
+  result, fr
+;;
+
+(* Only the compilation pass needs writes. Discovery and differentiation
+   can discard the frame without building an update list. *)
+let with_updates ~subst f =
+  let result, fr = with_frame ~subst f in
+  let update writes p =
+    if not (Hashtbl.mem fr.subst p.id)
+    then invalid_arg "jit: the function read different Params when traced again";
+    match Hashtbl.find_opt fr.writes p.id with
+    | None -> writes
+    | Some v -> (p, v) :: writes
   in
-  r, touched, writes
+  result, List.fold_left update [] fr.touched
 ;;
 
 (* Parameters touched by a shape-only trace, in first-use order. *)
-let discover f avals =
+let discover ?read_only f avals =
   let trace xs =
-    let _, touched, _ = with_frame (fun () -> f xs) in
-    [], touched
+    let _, fr = with_frame ?read_only (fun () -> f xs) in
+    [], List.rev fr.touched
   in
   snd (Ir.trace_aux trace avals)
 ;;
+
+let collect f = fst (Rng.collect (fun () -> discover ~read_only:true (fun _ -> f ()) []))
 
 module Grads = struct
   type param = t
   type t = (param * value) list
 
-  let find (g : t) (p : param) =
-    List.find_map (fun (q, v) -> if q.id = p.id then Some v else None) g
-  ;;
+  let find (g : t) p = List.assq_opt p g
 
   let get g p =
     match find g p with
     | Some v -> v
-    | None -> invalid_arg "Grads.get: the function did not read this Param"
+    | None -> invalid_arg "Grads.get: missing gradient for parameter"
   ;;
 
   let to_list g = g
+
+  let checked gs =
+    let check (p, g) =
+      if shape p <> Ops.shape g
+      then invalid_arg "Grads: gradient shape must match parameter shape"
+    in
+    List.iter check gs;
+    gs
+  ;;
+
+  let of_list gs =
+    let seen = Hashtbl.create 16 in
+    List.iter
+      (fun (p, _) ->
+         if Hashtbl.mem seen p.id then invalid_arg "Grads.of_list: duplicate parameter";
+         Hashtbl.add seen p.id ())
+      gs;
+    checked gs
+  ;;
+
+  let map gs ~f = checked (List.map (fun (p, g) -> p, f p g) gs)
+  let filter gs ~f = List.filter (fun (p, _) -> f p) gs
+
+  let add a b =
+    (* Check both inputs before addition can broadcast a stale gradient. *)
+    let extra = by_id (checked b) in
+    let sum (p, g) =
+      match Hashtbl.find_opt extra p.id with
+      | None -> p, g
+      | Some h ->
+        Hashtbl.remove extra p.id;
+        p, Ops.add g h
+    in
+    let sums = List.map sum (checked a) in
+    sums @ filter b ~f:(fun p -> Hashtbl.mem extra p.id)
+  ;;
 end
 
 let value_and_grad_aux ~aux f =
-  let ps, _ = Rng.collect (fun () -> discover (fun _ -> f ()) []) in
+  let ps = collect f in
   let result, gs =
     Ad.value_and_grad_aux
       ~aux
       ~wrt:(Tree.list Tree.value)
-      (fun vs ->
-         let result, _, _ = with_frame ~read_only:true ~subst:(List.combine ps vs) f in
-         result)
+      (fun vs -> fst (with_frame ~read_only:true ~subst:(List.combine ps vs) f))
       (List.map get ps)
   in
   result, List.combine ps gs

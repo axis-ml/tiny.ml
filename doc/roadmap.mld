@@ -3,5 +3,19 @@
 {ul
 {- {b Stabilize the public API.} Keep differentiation, parameter updates
    and compilation independent. Document when each runs and how it can fail.}
+{- {b Make compilation observable.} Return a [Jit.t] that reports traces,
+   cache hits and compiles per input shape, notifies on retrace and can dump
+   its graph.}
+{- {b Unify errors.} Use one error type that [catch] handles, and mark
+   raising functions with [_exn] beside result-returning variants.}
+{- {b Make tensor expressions easier to write.} Simplify arithmetic with
+   scalars, matrix multiplication, indexing and reshaping. Use GELU and
+   attention from the nanoGPT example to evaluate proposed syntax with
+   and without the optional PPX.}
+{- {b Add [Tensor.stop_gradient].}}
 {- {b Scale training.} Add indexed embedding lookup, device-side random
-   sampling and checkpoints that restore the next training step.}}
+   sampling and checkpoints that restore the next training step. Store
+   parameter names in checkpoints and check them on load.}
+{- {b Polish.} Read-only parameter views for shared weights, and a guide
+   that maps each task to [grad], [value_and_grad], [Optim.minimize],
+   [train], [train_tree] or [jit_tree].}}

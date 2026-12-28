@@ -38,7 +38,8 @@ let clip limit grads =
 ;;
 
 let step opt grads =
-  let grads = Param.Grads.to_list grads in
+  (* A parameter may have been reshaped since differentiation. *)
+  let grads = Param.Grads.checked grads in
   let grads =
     match opt.clip_norm with
     | None -> grads
@@ -47,16 +48,14 @@ let step opt grads =
   List.iter (opt.update (Param.get opt.lr)) grads
 ;;
 
-let minimize opt objective =
-  let loss, grads = Param.value_and_grad objective in
-  step opt grads;
-  loss
-;;
-
 let minimize_aux ~aux opt objective =
   let result, grads = Param.value_and_grad_aux ~aux objective in
   step opt grads;
   result
+;;
+
+let minimize opt objective =
+  fst (minimize_aux ~aux:Tree.unit opt (fun () -> objective (), ()))
 ;;
 
 (* Allocate optimizer state on the first gradient for each parameter. *)

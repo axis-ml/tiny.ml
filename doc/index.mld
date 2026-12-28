@@ -6,7 +6,7 @@ Here is a complete update for the loss [(2w - 4)²].
 {[
   open Tiny
 
-  let loss w = Tensor.(square (scale w ~by:2. - scalar 4.))
+  let loss w = Loss.mse (Tensor.scale w ~by:2.) (Tensor.scalar 4.)
 
   let update w =
     let _, gradient = Tensor.value_and_grad ~f:loss w in
@@ -21,6 +21,35 @@ Here is a complete update for the loss [(2w - 4)²].
 Use [let compiled = jit update] to compile the same function. The input
 weight stays unchanged. For mutable model weights, {!Tiny.value_and_grad}
 computes gradients and {!Tiny.Optim.step} applies them.
+
+{1 Inspect and reuse weights}
+
+Trace a representative forward pass to find the weights it reads. A tied
+embedding contributes once, even when the model reads it twice.
+
+{[
+  let lookup, table = Nn.embedding_with_table 32 8
+
+  let model ids =
+    let hidden = lookup ids in
+    Tensor.matmul hidden (Tensor.transpose (Param.get table))
+
+  let params = Param.collect (fun () -> model (Tensor.arange 4))
+  let count = List.fold_left (fun n p -> n + Tensor.size (Param.get p)) 0 params
+]}
+
+[count] is 256 because both projections share one 32 by 8 table.
+
+To freeze a layer, collect its weights separately and exclude them from the
+update. Here [first] and [second] are gradients of two equal-sized batches.
+
+{[
+  let update opt frozen first second =
+    Grads.add first second
+    |> Grads.filter ~f:(fun p -> not (List.memq p frozen))
+    |> Grads.map ~f:(fun _ g -> Tensor.scale g ~by:0.5)
+    |> Optim.step opt
+]}
 
 {1 Guides}
 
