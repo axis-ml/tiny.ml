@@ -31,6 +31,7 @@ help:
 	@echo "  <name>     run one example: $(EXAMPLES)"
 	@echo "  xla        run the XLA demo"
 	@echo "  mnist      train an MLP on MNIST with the Tiny API"
+	@echo "  nanogpt    train on Tiny Shakespeare (pass NANOGPT_ARGS=...)"
 	@echo "  bench      run the MNIST benchmark (pass BENCH_ARGS=...)"
 	@echo "  test       run the tests"
 	@echo "  promote    accept snapshot changes"
@@ -93,6 +94,17 @@ xla:
 .PHONY: mnist
 mnist:
 	$(DUNE) exec tiny_ml_mnist
+
+data/shakespeare_char/input.txt:
+	mkdir -p $(@D)
+	@set -e; tmp=$$(mktemp "$@.XXXXXX"); trap 'rm -f "$$tmp"' EXIT; \
+	  curl -fsSL https://raw.githubusercontent.com/karpathy/char-rnn/master/data/tinyshakespeare/input.txt -o "$$tmp"; \
+	  echo "86c4e6aa9db7c042ec79f339dcb96d42b0075e16b8fc2e86bf0ca57e2dc565ed  $$tmp" | shasum -a 256 -c -; \
+	  mv "$$tmp" "$@"
+
+.PHONY: nanogpt
+nanogpt: $(if $(filter --input --input=%,$(NANOGPT_ARGS)),,data/shakespeare_char/input.txt)
+	$(DUNE) exec examples/nanogpt/nanogpt.exe -- $(NANOGPT_ARGS)
 
 .PHONY: bench
 bench:
