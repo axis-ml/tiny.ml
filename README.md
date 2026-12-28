@@ -74,33 +74,11 @@ make setup    # opam dependencies, then the PJRT CPU plugin (about 70 MB)
 make test     # includes the XLA tests once the plugin is there
 make xla      # the XLA demo
 make mnist    # train an MLP on MNIST
-make nanogpt  # train a small GPT and generate text
 make bench    # run the MNIST benchmark
 ```
 
 `make` finds the plugin by itself. To run `dune` directly, export
 `TINY_ML_PJRT_PLUGIN` as `make pjrt` prints it.
-
-### nanoGPT playground
-
-[This example](examples/nanogpt/nanogpt.ml) trains a byte-level language model
-inspired by [nanoGPT](https://github.com/karpathy/nanoGPT). Two causal attention
-blocks use four heads, width 32, GELU and a 16-byte context. The input embedding
-also serves as the output classifier. Training uses Adam with gradient clipping.
-
-```sh
-make nanogpt NANOGPT_ARGS="--steps 1000 --prompt 'ROMEO:' --temperature 0.6"
-make nanogpt NANOGPT_ARGS="--input README.md --steps 500 --tokens 100"
-```
-
-On first use, `make nanogpt` downloads Tiny Shakespeare to
-`data/shakespeare_char/input.txt` and verifies its SHA-256 checksum.
-Like [nanoGPT](https://github.com/karpathy/nanoGPT/blob/master/data/shakespeare_char/prepare.py),
-the example assigns IDs in sorted character order across all 65 ASCII symbols.
-Each run trains from scratch. Passing `--input` skips the download.
-For your own text, supply at least 161 bytes and use only
-bytes from the corpus in the prompt. The last 10% is held out. The reported
-validation loss tracks one fixed batch from that split.
 
 ## API docs
 
