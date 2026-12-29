@@ -5,29 +5,36 @@ open Tiny
 let () = Random.seed 7
 let vocab = 8
 let width = 16
-let tokens = Nn.embedding (vocab + 1) width
+let tokens, table = Nn.embedding_with_table (vocab + 1) width
 let positions = Nn.embedding 8 width
-let block = Nn.transformer_block ~causal:true ~dropout_p:0.1 ~heads:2 ~hidden:64 width
-let readout = Nn.sequential [ Nn.layer_norm width; Nn.linear width vocab ]
 
-let model ~training ids =
+let encoder =
+  Nn.sequential
+    [ Nn.transformer_block ~causal:true ~dropout_p:0.1 ~heads:2 ~hidden:64 width
+    ; Nn.layer_norm width
+    ]
+;;
+
+let model ids =
   let shape = Tensor.shape ids in
   let batch, time = shape.(0), shape.(1) in
   let x = Tensor.add (tokens ids) (positions (Tensor.arange time)) in
-  let hidden = block ~training x in
-  (* Each pair is [digit, query]. Score only the queries. *)
-  hidden
-  |> Tensor.reshape ~shape:[| batch; time / 2; 2; width |]
-  |> Tensor.slice ~axis:2 ~start:1 ~stop:2
-  |> Tensor.squeeze ~axes:[ 2 ]
-  |> readout
+  (* Each pair is [digit, query]. Score queries against the digit embeddings. *)
+  let queries =
+    encoder x
+    |> Tensor.reshape ~shape:[| batch; time / 2; 2; width |]
+    |> Tensor.slice ~axis:2 ~start:1 ~stop:2
+    |> Tensor.squeeze ~axes:[ 2 ]
+  in
+  let digits = Tensor.slice ~start:0 ~stop:vocab (Param.get table) in
+  Tensor.matmul queries (Tensor.transpose digits)
 ;;
 
 let opt = Optim.adam ~clip_norm:1. ~lr:0.01 ()
 
 let step =
   train opt (fun (ids, targets) ->
-    let logits = model ~training:true ids in
+    let logits = model ids in
     Nn.cross_entropy logits targets, Nn.accuracy logits targets)
 ;;
 
@@ -53,7 +60,7 @@ let () =
         (100. *. Tensor.to_float acc)
   done;
   let ids, targets = batch () in
-  let logits = model ~training:false ids in
+  let logits = Nn.eval (fun () -> model ids) in
   Printf.printf
     "eval accuracy %.1f%%\n"
     (100. *. Tensor.to_float (Nn.accuracy logits targets))

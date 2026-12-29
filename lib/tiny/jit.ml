@@ -13,11 +13,9 @@ let compile (module B : Compile.Backend) f inputs =
     let xs, rest = Expert.Lists.split_at n args in
     let noise, values = Expert.Lists.split_at (List.length draws) rest in
     let subst = List.combine params values in
-    let (ys, structure), touched, writes =
-      Param.with_frame ~subst (fun () -> Rng.replay draws noise (fun () -> f xs))
+    let (ys, structure), writes =
+      Param.with_updates ~subst (fun () -> Rng.replay draws noise (fun () -> f xs))
     in
-    if List.exists (fun p -> not (List.memq p params)) touched
-    then invalid_arg "jit: the function read different Params when traced again";
     ys @ List.map snd writes, (structure, List.map fst writes)
   in
   let compiled = B.compile flat in
@@ -42,7 +40,7 @@ let jit_tree ?(backend = Lazy.force default_backend) ~input ~output f =
     fun x ->
       let xs, structure = Tree.flatten input x in
       let inputs = List.map Expert.Interp.aval xs in
-      let key = structure, inputs in
+      let key = Mode.is_training (), structure, inputs in
       let run =
         match Hashtbl.find_opt cache key with
         | Some (valid, run) when valid () -> run

@@ -39,20 +39,11 @@ let jit_tree = Jit.jit_tree
 module Random = Rng
 module Nn = Nn
 module Optim = Optim
+module Loss = Loss
 
-let train_batch ?backend ~metrics opt objective =
-  jit_tree
-    ?backend
-    ~input:Tree.(pair value value)
-    ~output:Tree.(pair value metrics)
-    (fun batch -> Optim.minimize_aux ~aux:metrics opt (fun () -> objective batch))
-;;
-
-let train ?backend = train_batch ?backend ~metrics:Tree.value
-
-let train_with_metrics ?backend =
-  train_batch ?backend ~metrics:Tree.(list (pair static_string value))
-;;
+let train_tree = Train.train_tree
+let train = Train.train
+let train_with_metrics = Train.train_with_metrics
 
 module Data = Data
 module Datasets = Datasets

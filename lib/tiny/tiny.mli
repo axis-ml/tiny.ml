@@ -8,7 +8,7 @@
 
       let step (x, target) =
         let loss, grads =
-          value_and_grad (fun () -> Nn.mse (Tensor.mul x (Param.get w)) target)
+          value_and_grad (fun () -> Loss.mse (Tensor.mul x (Param.get w)) target)
         in
         Optim.step opt grads;
         loss
@@ -59,17 +59,36 @@ module Param : sig
   val set : t -> tensor -> unit
 
   val shape : t -> int array
+
+  (** [collect (fun () -> model sample)] traces one forward pass and returns
+      the parameters it reads in first-use order. Shared weights occur once.
+      Use a representative input for each branch you need. The trace rejects
+      writes and leaves the random generator unchanged. *)
+  val collect : (unit -> 'a) -> t list
 end
 
 (** Gradients by param. *)
 module Grads : sig
   type t
 
-  (** Raises [Invalid_argument] if the function did not read the param. *)
+  (** Raises [Invalid_argument] if the gradient is absent. *)
   val get : t -> Param.t -> tensor
 
   val find : t -> Param.t -> tensor option
   val to_list : t -> (Param.t * tensor) list
+
+  (** Rejects duplicate parameters and mismatched shapes. *)
+  val of_list : (Param.t * tensor) list -> t
+
+  (** Transform each gradient, preserving its shape. *)
+  val map : t -> f:(Param.t -> tensor -> tensor) -> t
+
+  (** Keep only parameters satisfying [f]. Omitted parameters and their
+      optimizer state stay unchanged during {!Optim.step}. *)
+  val filter : t -> f:(Param.t -> bool) -> t
+
+  (** Sum gradients by parameter identity. Missing gradients count as zero. *)
+  val add : t -> t -> t
 end
 
 (** {1 Transformations} *)
@@ -110,7 +129,8 @@ end
 
 (** [jit f] discovers parameters before tracing [f] for compilation.
     Both passes execute [f]. Changes to input or parameter shapes can
-    trigger rediscovery. {!Backend.eager} skips both passes. Params [f]
+    trigger rediscovery. Training and evaluation cache separate graphs.
+    {!Backend.eager} skips both passes. Params [f]
     reads are inputs of the compiled graph, and params it sets are outputs,
     written back after each call. Keep the result to reuse its cache.
     [backend] defaults to {!Backend.default}. *)
@@ -130,7 +150,7 @@ val jit_tree
 
 (** {1 Models and training} *)
 
-(** One global generator; {!seed} it for reproducible runs. *)
+(** One global generator. Use {!Random.seed} for reproducible runs. *)
 module Random : sig
   (** Seed outside transformations. Under JIT, normal and uniform draws
       are sampled on the host once per call, in a fixed order per trace. *)
@@ -142,6 +162,27 @@ module Random : sig
 
   (** A random order of [0 .. n-1]. *)
   val permutation : int -> int array
+end
+
+(** Scalar training objectives. *)
+module Loss : sig
+  (** Mean negative log probability of the target classes. Logits have
+      shape [s @ [classes]] and labels have shape [s]. Empty logits or
+      incompatible shapes raise [Invalid_argument]. Concrete labels must be
+      integers in the range 0 to [classes - 1] or [Invalid_argument] is raised.
+      Invalid dynamic labels under JIT produce NaN. *)
+  val cross_entropy : tensor -> tensor -> tensor
+
+  (** Bernoulli loss from logits. Defaults to the mean over all elements. *)
+  val binary_cross_entropy_with_logits
+    :  ?reduction:[ `Sum | `Mean ]
+    -> tensor
+    -> tensor
+    -> tensor
+
+  (** Mean squared difference over all elements. Predictions and targets
+      must have identical shapes or [Invalid_argument] is raised. *)
+  val mse : tensor -> tensor -> tensor
 end
 
 module Nn : sig
@@ -159,9 +200,21 @@ module Nn : sig
   (** Applies the layers in order. *)
   val sequential : t list -> t
 
+  (** Layers run in training mode by default. [eval (fun () -> model x)]
+      disables dropout for the duration of the call, including nested layers.
+      The previous mode is restored even if the call raises. *)
+  val eval : (unit -> 'a) -> 'a
+
+  val is_training : unit -> bool
+
   (** [embedding vocab_size width] learns a table for integer token IDs via one-hot projection
-      for small vocabularies. Appends a feature axis. Invalid IDs give NaN. *)
+      for small vocabularies. Appends a feature axis. Invalid IDs raise
+      [Invalid_argument] when concrete and give NaN when traced. *)
   val embedding : int -> int -> t
+
+  (** Returns the lookup and its [vocab_size; width] parameter. For tied
+      output weights use [Tensor.matmul x (Tensor.transpose (Param.get table))]. *)
+  val embedding_with_table : int -> int -> t * Param.t
 
   (** Normalize the last dimension with learned scale and bias. *)
   val layer_norm : ?eps:float -> int -> t
@@ -170,18 +223,17 @@ module Nn : sig
       each position can see itself and earlier positions only. *)
   val self_attention : ?causal:bool -> heads:int -> int -> t
 
-  (** Inverted dropout. Pass [training:false] at evaluation time. *)
-  val dropout : training:bool -> p:float -> t
+  (** Inverted dropout during training and identity inside {!eval}. *)
+  val dropout : p:float -> t
 
   (** Pre-normalized attention and ReLU feed-forward layers with residual
-      dropout. Construct once and choose [training] on each forward call. *)
+      dropout. Can be used directly in {!sequential}. *)
   val transformer_block
     :  ?causal:bool
     -> ?dropout_p:float
     -> heads:int
     -> hidden:int
     -> int
-    -> training:bool
     -> t
 
   (** {2 Functions} *)
@@ -189,26 +241,13 @@ module Nn : sig
   val log_softmax : ?axis:int -> tensor -> tensor
   val softmax : ?axis:int -> tensor -> tensor
 
-  (** Class indices (as floats) of shape [s] to one-hot rows [s @ [classes]]. *)
+  (** Class indices (as floats) of shape [s] to one-hot rows [s @ [classes]].
+      Invalid concrete indices raise [Invalid_argument]. Invalid traced
+      indices produce all-zero rows. *)
   val one_hot : classes:int -> tensor -> tensor
 
-  (** Mean negative log probability of the target classes. Logits have
-      shape [s @ [classes]] and labels have shape [s]. Empty logits or
-      incompatible shapes raise [Invalid_argument]. A label that is not an
-      integer in the range 0 to [classes - 1] makes the result NaN, including
-      under JIT. *)
-  val cross_entropy : tensor -> tensor -> tensor
-
-  (** Bernoulli loss from logits. Defaults to the mean over all elements. *)
-  val binary_cross_entropy_with_logits
-    :  ?reduction:[ `Sum | `Mean ]
-    -> tensor
-    -> tensor
-    -> tensor
-
-  (** Mean squared difference over all elements. Predictions and targets
-      must have identical shapes or [Invalid_argument] is raised. *)
-  val mse : tensor -> tensor -> tensor
+  (** Aliases for the functions in {!Loss}. *)
+  include module type of Loss
 
   (** Fraction of correct predictions. The lowest class index wins ties
       for the largest logit along the last axis. Shapes and invalid labels
@@ -269,6 +308,18 @@ val train_with_metrics
   -> (tensor * tensor -> tensor * (string * tensor) list)
   -> tensor * tensor
   -> tensor * (string * tensor) list
+
+(** Like {!train} with arbitrary batch and metric structures. For example,
+    use [~input:Tree.(triple value value value)] for tokens, labels and a
+    mask. Use [~metrics:Tree.unit] and return [(loss, ())] for loss alone. *)
+val train_tree
+  :  ?backend:Backend.t
+  -> input:'a Tree.t
+  -> metrics:'b Tree.t
+  -> Optim.t
+  -> ('a -> tensor * 'b)
+  -> 'a
+  -> tensor * 'b
 
 module Data : sig
   (** Mini-batches of rows of [(x, y)], in order or shuffled with
